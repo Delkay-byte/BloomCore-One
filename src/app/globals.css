@@ -557,3 +557,47 @@ th.num, td.num {
 .sidebar-nav::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-brand-400);
 }
+
+/* Cloudflare Turnstile shell. The status line and retry control are part of
+   the form: they tell the customer whether the security check is solved, and
+   they must stay readable instead of rendering as bare browser defaults. */
+.turnstile-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.turnstile-status {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.turnstile-wrap[data-turnstile-state="error"] .turnstile-status {
+  color: #b91c1c;
+}
+
+.turnstile-retry {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-brand-700);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.turnstile-retry:hover {
+  color: #0a3a27;
+}
+
+.turnstile-retry:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

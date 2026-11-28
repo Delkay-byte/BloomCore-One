@@ -336,9 +336,10 @@ export async function requireTenantContext(
  * Paid-operations gate.
  *
  * A package that is pending, expired, failed, cancelled, refunded or suspended
- * must block money operations; an active or grace-period package must not. A
- * legacy tenant with no subscription rows at all is grandfathered, while a
- * newly provisioned business in PENDING_PAYMENT with no package is not.
+ * must block money operations; an active or grace-period package, or an
+ * owner-designated demonstration exemption, permits them. There is no
+ * grandfathering: a business with no subscription rows is blocked exactly like
+ * a newly provisioned business in PENDING_PAYMENT.
  *
  * The redirect carries the safe state so Billing & Plan can explain what is
  * wrong instead of presenting the restriction as a lost session.
@@ -358,6 +359,19 @@ export async function enforcePaidOperations(
 export async function requireTenantAdmin(): Promise<TenantContext> {
   const ctx = await requireTenantContext("admin");
   if (ctx.role !== "admin") redirect("/unauthorized");
+  return ctx;
+}
+
+/**
+ * Require a tenant ADMINISTRATOR whose subscription (or owner-designated
+ * demonstration exemption) permits money operations. Used by the operational
+ * surfaces that previously authenticated without a subscription check. Billing
+ * & Plan, sign-in and account-security routes deliberately do not use this
+ * gate: an unpaid administrator must still be able to purchase a package.
+ */
+export async function requireTenantAdminWithSubscription(): Promise<TenantContext> {
+  const ctx = await requireTenantAdmin();
+  await enforcePaidOperations(ctx.tenantId);
   return ctx;
 }
 

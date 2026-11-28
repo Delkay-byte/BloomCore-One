@@ -28,6 +28,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdminMomo: async () => ctxHolder.current,
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
 }));
 
 import { getBranchLiquidityForecast } from "@/lib/actions/liquidity-forecast.actions";

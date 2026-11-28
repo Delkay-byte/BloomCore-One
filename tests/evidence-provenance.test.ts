@@ -9,7 +9,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 import {
   PROVENANCE_EXPLANATIONS,
   PROVENANCE_LABELS,
@@ -34,8 +34,10 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
+  enforcePaidOperations: async () => undefined,
   requireTenantContext: async () => ctxHolder.current,
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
 }));
 
 import { getTransactionProvenance } from "@/lib/actions/evidence-provenance.actions";
@@ -166,6 +168,7 @@ describe("getTransactionProvenance", () => {
         status: "ACTIVE",
       },
     });
+  await seedActiveSubscription(tenant.id);
     tenantId = tenant.id;
 
     const admin = await prisma.user.create({
@@ -333,6 +336,7 @@ describe("getTransactionProvenance", () => {
         status: "ACTIVE",
       },
     });
+  await seedActiveSubscription(other.id);
     const otherAdmin = await prisma.user.create({
       data: {
         tenantId: other.id,

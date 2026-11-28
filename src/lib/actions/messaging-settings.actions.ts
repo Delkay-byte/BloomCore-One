@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import {
   MESSAGING_PURPOSES,
@@ -78,7 +78,7 @@ async function buildView(tenantId: string): Promise<MessagingSettingsView> {
 }
 
 export async function getMessagingSettings(): Promise<MessagingSettingsResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   return { success: true, data: await buildView(ctx.tenantId) };
 }
 
@@ -90,7 +90,7 @@ export async function saveMessagingSettings(input: {
   smsSenderId: string;
   note: string;
 }): Promise<MessagingSettingsResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const templateName = input.whatsappTemplateName.trim();
   const language = input.whatsappTemplateLanguage.trim() || "en_US";
   const senderId = input.smsSenderId.trim();
@@ -165,7 +165,7 @@ export async function saveMessagingTemplate(input: {
   language: string;
   status: "draft" | "approved" | "rejected";
 }): Promise<MessagingSettingsResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const name = input.name.trim();
   const language = input.language.trim() || "en_US";
   if (input.channel !== "whatsapp" && input.channel !== "sms") {

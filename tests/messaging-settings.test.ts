@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 import { enableMessagingForTenant } from "./messaging-fixtures";
 
 const { ctxHolder } = vi.hoisted(() => ({
@@ -27,6 +27,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
   requireTenantAdminSusu: async () => ctxHolder.current,
   requireTenantCustomer: async () => ctxHolder.current,
   getApiTenantContext: async () => ctxHolder.current,
@@ -67,6 +68,7 @@ beforeEach(async () => {
       susuEnabled: true,
     },
   });
+  await seedActiveSubscription(tenant.id);
   tenantId = tenant.id;
   const admin = await prisma.user.create({
     data: {

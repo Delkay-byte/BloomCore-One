@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => ctxHolder.queue.shift() ?? ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.queue.shift() ?? ctxHolder.current,
   requireTenantAdminSusu: async () => ctxHolder.queue.shift() ?? ctxHolder.current,
   requireTenantCustomer: async () => ctxHolder.queue.shift() ?? ctxHolder.current,
   getApiTenantContext: async () => ctxHolder.queue.shift() ?? ctxHolder.current,

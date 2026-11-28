@@ -10,6 +10,7 @@ import {
   registerFailure,
 } from "@/lib/security/login-throttle";
 import { getClientIp } from "@/lib/security/client-ip";
+import { db } from "@/lib/db";
 import { verifyTurnstile } from "@/lib/security/turnstile";
 import {
   base32Encode,
@@ -366,6 +367,135 @@ describe("Cloudflare Turnstile verification", () => {
       expect(result.reason).toBe(expected);
       expect(result.errorCodes).toEqual([code]);
     }
+  });
+
+  it("classifies definitive rejections delivered with HTTP 400 and never retries them", async () => {
+    configured();
+    const cases: Array<[string, string]> = [
+      ["invalid-input-response", "rejected"],
+      ["invalid-input-secret", "configuration"],
+      ["timeout-or-duplicate", "replay"],
+    ];
+    for (const [code, expected] of cases) {
+      const fetchMock = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ success: false, "error-codes": [code] }), {
+            status: 400,
+          })
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const result = await verifyTurnstile({
+        token: `bad-${code}`,
+        action: "login",
+        now: BASE,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.reason).toBe(expected);
+      expect(result.errorCodes).toEqual([code]);
+      // A definitive verdict must never be retried as if the service were down.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("retries one server-side failure and then accepts the token", async () => {
+    configured();
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        call += 1;
+        if (call === 1) return new Response("upstream error", { status: 502 });
+        return new Response(JSON.stringify(response()), { status: 200 });
+      })
+    );
+    const result = await verifyTurnstile({
+      token: "flaky-5xx-token",
+      action: "login",
+      now: BASE,
+    });
+    expect(result.ok).toBe(true);
+    expect(call).toBe(2);
+  });
+
+  it("fails closed instead of throwing when the single-use ledger cannot be written", async () => {
+    configured();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(response()), { status: 200 }))
+    );
+    const spy = vi
+      .spyOn(db.turnstileTokenUse, "create")
+      .mockRejectedValueOnce(new Error("database unavailable"));
+    const result = await verifyTurnstile({
+      token: "ledger-down-token",
+      action: "login",
+      now: BASE,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe("unavailable");
+    spy.mockRestore();
+  });
+
+  it("accepts an allow-list entry pasted as a URL and a timestamp inside clock skew", async () => {
+    vi.stubEnv("TURNSTILE_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "test-site-key");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "test-secret-key");
+    vi.stubEnv("TURNSTILE_ALLOWED_HOSTNAMES", "https://Bloomcore-One.onrender.com/");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify(
+            response({ challenge_ts: new Date(BASE + 20_000).toISOString() })
+          ),
+          { status: 200 }
+        )
+      )
+    );
+    const result = await verifyTurnstile({
+      token: "url-host-token",
+      action: "login",
+      now: BASE,
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects a challenge timestamp far in the future", async () => {
+    configured();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify(
+            response({ challenge_ts: new Date(BASE + 5 * 60_000).toISOString() })
+          ),
+          { status: 200 }
+        )
+      )
+    );
+    const result = await verifyTurnstile({
+      token: "future-token",
+      action: "login",
+      now: BASE,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errorCodes).toEqual(["challenge-from-future"]);
+  });
+
+  it("sends a UUID idempotency key", async () => {
+    configured();
+    const seen: Array<string | null> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        seen.push((init.body as URLSearchParams).get("idempotency_key"));
+        return new Response(JSON.stringify(response()), { status: 200 });
+      })
+    );
+    await verifyTurnstile({ token: "uuid-key-token", action: "login", now: BASE });
+    expect(seen[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    );
   });
 });
 

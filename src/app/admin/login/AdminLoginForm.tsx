@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { adminLogin } from "@/lib/actions/auth.actions";
 import PasswordInput from "@/components/PasswordInput";
 import Notice from "@/components/ui/Notice";
@@ -38,6 +38,11 @@ export default function AdminLoginForm() {
   const [emailUnverified, setEmailUnverified] = useState("");
   const [loading, setLoading] = useState(false);
   const [challenge, setChallenge] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const submittingRef = useRef(false);
+  // Mirrors the widget: when Next inlines no site key the widget is absent and
+  // the server flag alone decides, so the button must not wait for a token.
+  const turnstileConfigured = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
 
   const [passwordReset] = useState(() => {
     if (typeof window !== "undefined") {
@@ -53,20 +58,33 @@ export default function AdminLoginForm() {
   });
 
   async function handleSubmit(formData: FormData) {
+    // Single-flight: a double click, a second Enter press or a form re-dispatch
+    // must never send the same single-use Turnstile token twice. The second
+    // submission is rejected as a replay, which is what "Turnstile keeps
+    // failing" looked like on the live login page.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     setError("");
-    if (!tabSessionsSupported()) {
-      setError(
-        "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
-      );
-      setLoading(false);
-      return;
-    }
     try {
+      if (!tabSessionsSupported()) {
+        setError(
+          "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
+        );
+        return;
+      }
+      // The widget is the only source of the token. Without one the server
+      // correctly rejects the submission as "missing", so stop it here and keep
+      // the real reason visible instead of a generic security failure.
+      if (turnstileConfigured && !String(formData.get("turnstileToken") ?? "")) {
+        setError("Complete the security check to continue.");
+        return;
+      }
       const result = await adminLogin(formData);
       if (!result || !result.success) {
         setEmailUnverified(result?.emailUnverified ? result.email ?? "" : "");
         setError(result?.error || "Login failed");
+        setTurnstileToken("");
         setChallenge((value) => value + 1);
         return;
       }
@@ -94,6 +112,9 @@ export default function AdminLoginForm() {
       if (isRedirectError(err)) throw err;
       setError(staleLoginMessage(err));
     } finally {
+      // Release the single-flight guard once the action has settled, otherwise
+      // the first failed attempt would leave the form permanently inert.
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -249,8 +270,14 @@ export default function AdminLoginForm() {
                 <TurnstileWidget
                   action={TURNSTILE_ACTIONS.adminLogin}
                   resetSignal={challenge}
+                  onTokenChange={setTurnstileToken}
                 />
-                <button type="submit" className="btn btn-primary w-full" disabled={loading}>
+                <button
+                  type="submit"
+                  className="btn btn-primary w-full"
+                  disabled={loading || (turnstileConfigured && !turnstileToken)}
+                  aria-busy={loading}
+                >
                   {loading ? (
                     <span className="flex items-center justify-center gap-2">
                       <span className="spinner" />

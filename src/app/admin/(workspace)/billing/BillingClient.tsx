@@ -754,6 +754,16 @@ export default function BillingClient({
         </div>
       )}
 
+      {accessState === "demo_exempt" && (
+        <div role="status" className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
+          <strong className="font-semibold">Owner-designated demonstration workspace.</strong>{" "}
+          Subscription-gated features are available to this business without a package.
+          No payment is required or recorded for this arrangement, and every other
+          access rule — authentication, roles, branch access and financial controls —
+          applies exactly as it does for any other business.
+        </div>
+      )}
+
       {/* Current position */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="card bg-white p-5">

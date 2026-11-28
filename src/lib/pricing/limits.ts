@@ -2,10 +2,13 @@ import { db } from "@/lib/db";
 
 /**
  * Package limits are enforced on the server for every create path. A tenant
- * without a subscription is grandfathered: MaaCash must never lock an existing
- * business out of records it already owns because a catalogue was introduced
- * later. Only a tenant with a live (active or grace) subscription is measured
- * against its plan.
+ * with no subscription at all is not measured against a plan: the only such
+ * tenants that can reach these paths are owner-designated demonstration
+ * tenants, because the global subscription gate blocks an ordinary business
+ * without a package before it reaches them. MaaCash must never lock a business
+ * out of records it already owns because a catalogue was introduced later.
+ * Only a tenant with a live (active or grace) subscription is measured against
+ * its plan.
  */
 export type PackageLimitKind = "locations" | "staff";
 

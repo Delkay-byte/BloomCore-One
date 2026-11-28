@@ -12,6 +12,10 @@ import {
   verifyTabAssertion,
 } from "@/lib/security/tab-assertion";
 import {
+  assertionRefreshHref,
+  subscriptionAssertionStatus,
+} from "@/lib/security/subscription-assertion";
+import {
   isMaintenanceBlocked,
   maintenanceHeaders,
   maintenanceState,
@@ -89,6 +93,10 @@ interface TokenClaims {
   amr?: "pwd" | "pwd+mfa";
   tokenUse?: string;
   aud?: string | string[];
+  /** Server-resolved subscription state from the tab assertion: "ok" or a blocked reason. */
+  sub?: string;
+  /** Signed assertion-policy version carried by the tab assertion. */
+  pol?: number;
 }
 
 /** Sessions created before MFA verification are refused while enforcing. */
@@ -185,6 +193,8 @@ async function resolveClaims(
       adminId: assertion.adminId,
       amr: assertion.amr as TokenClaims["amr"],
       forcePasswordReset: assertion.forcePasswordReset,
+      sub: assertion.sub,
+      pol: assertion.pol,
     };
   }
   if (!allowLegacyCookieSessions()) return null;
@@ -348,6 +358,13 @@ export async function middleware(request: NextRequest) {
     return next();
   }
 
+  // The transparent assertion-refresh bridge must be reachable without a
+  // current assertion; it carries no data and immediately re-authenticates
+  // itself through the tab proof.
+  if (pathname === "/auth/refresh") {
+    return next();
+  }
+
   // Allow customer public routes (separate from staff).
   // These are public login/recovery pages — never bounce visitors to the staff
   // login. Authenticated /customer/* data routes remain protected below.
@@ -502,6 +519,67 @@ export async function middleware(request: NextRequest) {
     }
   } else if (pathname === firstLoginRoot) {
     return redirectTo(dashboardRoot);
+  }
+
+  // ---------------------------------------------------------------------
+  // SUBSCRIPTION GATE — decided at the earliest safe boundary, before any
+  // protected page shell, skeleton or data is served.
+  //
+  // The tab assertion carries the server-resolved subscription state, computed
+  // with database access from the canonical tenant when the assertion was
+  // minted. An ordinary tenant whose package cannot start money operations is
+  // redirected to Billing & Plan (administrators) or the payment-required
+  // notice (workers and collectors) before anything renders. Billing & Plan,
+  // sign-in, first-login, account recovery and workspace selection stay
+  // reachable so the owner can purchase, renew or secure the account.
+  //
+  // The gate never terminates a session, never confuses a subscription state
+  // with an authentication failure, and never applies to the owner-designated
+  // demonstration tenants (whose assertion carries sub="ok" via the same
+  // server-side resolution). Actions and API handlers keep their own
+  // enforcement, so a direct call cannot bypass this either.
+  // ---------------------------------------------------------------------
+  const subscriptionExempt = [
+    "/admin/billing",
+    "/admin/first-login",
+    "/admin/recovery",
+    "/select-workspace",
+    "/worker/first-login",
+    "/collector/first-login",
+  ];
+
+  // A stale assertion (older signed policy, or no server-resolved state) is
+  // NEVER treated as "allowed". It is also not an authentication failure:
+  // the service worker re-mints it from the tab proof, so the user keeps the
+  // session and simply sees the refresh bridge for one round trip.
+  const asserted = subscriptionAssertionStatus(claims);
+  if (asserted.status === "stale") {
+    if (request.method === "GET" || request.method === "HEAD") {
+      return redirectTo(
+        assertionRefreshHref(`${pathname}${request.nextUrl.search}`)
+      );
+    }
+    // A server action or form post cannot be replayed transparently; fail
+    // closed with a machine-readable signal instead of executing it.
+    return NextResponse.json(
+      { error: "assertion_refresh_required" },
+      { status: 409, headers: { "cache-control": "no-store" } }
+    );
+  }
+
+  if (
+    asserted.status === "current" &&
+    asserted.blocked &&
+    !subscriptionExempt.some((route) => pathname.startsWith(route))
+  ) {
+    if (pathModule === "admin") {
+      return redirectTo(
+        `/admin/billing?payment=required&state=${encodeURIComponent(asserted.reason)}`
+      );
+    }
+    return redirectTo(
+      `/unauthorized?reason=payment_required&state=${encodeURIComponent(asserted.reason)}`
+    );
   }
 
   return res();

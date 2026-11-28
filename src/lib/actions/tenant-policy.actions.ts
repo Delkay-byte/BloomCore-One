@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import {
   getTenantContext,
-  requireTenantAdmin,
+  requireTenantAdminWithSubscription,
   type TenantContext,
 } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
@@ -40,7 +40,7 @@ export interface OperationalPolicyView extends TenantOperationalPolicyValues {
  * product defaults when no row exists, so callers never have to guess.
  */
 export async function getOperationalPolicy(): Promise<OperationalPolicyView> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   return loadPolicy(ctx);
 }
 
@@ -88,7 +88,7 @@ async function loadPolicy(ctx: TenantContext): Promise<OperationalPolicyView> {
  * the previous and the new values. It does not touch any financial record.
  */
 export async function saveOperationalPolicy(input: unknown): Promise<PolicyActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = tenantPolicySchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the policy settings." };

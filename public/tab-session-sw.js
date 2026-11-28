@@ -26,12 +26,15 @@ const ASSERTION_HEADER = "x-bloomcore-tab-assertion";
 const CLIENT_HEADER = "x-bloomcore-tab-client";
 const PATH_HEADER = "x-bloomcore-tab-path";
 const REQUEST_ID_HEADER = "x-bloomcore-tab-request-id";
-const VERSION = "2";
+const VERSION = "3";
 const DB_NAME = "bloomcore-tab-sessions";
 const DB_VERSION = 2;
 const STORE = "credentials";
 const MAX_MAPPING_AGE_MS = 8 * 60 * 60 * 1000;
 const ASSERTION_REFRESH_MARGIN_SECONDS = 25;
+// Must match TAB_ASSERTION_POLICY in src/lib/security/tab-assertion.ts.
+// An assertion minted under an older policy is transparently re-minted.
+const ASSERTION_POLICY = 2;
 
 // Offline application shell cache. It is namespaced by a non-secret local scope
 // (tenant:user) so one account's cached page is never served to another.
@@ -207,22 +210,62 @@ async function refreshAssertion(mapping) {
     const data = await response.json();
     if (typeof data.assertion !== "string") return null;
     mapping.assertion = data.assertion;
-    mapping.assertionExp = Math.floor(Date.now() / 1000) + 90;
+    // Trust the lifetime the server chose: a blocked tenant receives a 15-second
+    // assertion so a confirmed payment is visible on the next navigation.
+    const ttl = Number(data.assertionExpiresIn);
+    const lifetime = Number.isFinite(ttl) && ttl > 0 ? ttl : 90;
+    mapping.assertionExp =
+      Math.floor(Date.now() / 1000) + Math.max(5, lifetime - 5);
     return data.assertion;
   } catch {
     return null;
   }
 }
 
+function assertionPolicyCurrent(assertion) {
+  if (typeof assertion !== "string") return false;
+  try {
+    const encoded = assertion.split(".")[1];
+    if (!encoded) return false;
+    const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const padded =
+      normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    return Boolean(payload) && payload.pol === ASSERTION_POLICY;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Return this tab's assertion, re-minting it when it is close to expiry OR
+ * was signed under an older assertion policy. The re-mint uses the tab proof,
+ * so the session survives a policy change without a login.
+ */
 async function ensureAssertion(mapping) {
   const now = Math.floor(Date.now() / 1000);
   if (
     mapping.assertion &&
-    Number(mapping.assertionExp || 0) > now + ASSERTION_REFRESH_MARGIN_SECONDS
+    Number(mapping.assertionExp || 0) > now + ASSERTION_REFRESH_MARGIN_SECONDS &&
+    assertionPolicyCurrent(mapping.assertion)
   ) {
     return mapping.assertion;
   }
   return refreshAssertion(mapping);
+}
+
+/** The middleware sends stale assertions to the refresh page. */
+function staleAssertionRedirect(response) {
+  if (![302, 303, 307, 308].includes(response.status)) return false;
+  try {
+    const location = new URL(
+      response.headers.get("location"),
+      self.location.origin
+    );
+    return location.pathname === "/auth/refresh";
+  } catch {
+    return false;
+  }
 }
 
 async function bootstrap(sourceId, token) {
@@ -257,7 +300,9 @@ async function bootstrap(sourceId, token) {
     sessionId: data.sessionId,
     module: data.module,
     assertion: data.assertion,
-    assertionExp: Math.floor(Date.now() / 1000) + 90,
+    assertionExp:
+      Math.floor(Date.now() / 1000) +
+      Math.max(5, (Number(data.assertionExpiresIn) > 0 ? Number(data.assertionExpiresIn) : 90) - 5),
     savedAt: Date.now(),
   };
   // A storage failure is a bootstrap failure: never fall back to memory-only
@@ -552,6 +597,32 @@ self.addEventListener("message", (event) => {
     return;
   }
 
+  // Re-mint this tab's assertion on request. The proof never leaves the
+  // worker; the page only learns whether a fresh assertion is available.
+  if (data.type === "refresh-assertion") {
+    event.waitUntil(
+      (async () => {
+        const port = event.ports && event.ports[0];
+        const requestId = typeof data.requestId === "string" ? data.requestId : "";
+        const reply = (payload) => {
+          if (port) port.postMessage(payload);
+        };
+        const mapping = await mappingFor(sourceId, "");
+        if (!mapping || !mapping.privateKey) {
+          reply({ type: "refresh-assertion-response", requestId, refreshed: false });
+          return;
+        }
+        const assertion = await refreshAssertion(mapping);
+        reply({
+          type: "refresh-assertion-response",
+          requestId,
+          refreshed: Boolean(assertion),
+        });
+      })()
+    );
+    return;
+  }
+
   if (data.type === "status") {
     const mapping = memory.get(sourceId);
     if (event.source && "postMessage" in event.source) {
@@ -663,7 +734,34 @@ self.addEventListener("fetch", (event) => {
           event.request.headers.get("x-maacash-offline-scope") ||
           (await getActiveOfflineScope());
         try {
-          const response = await fetch(forwarded);
+          let response = await fetch(forwarded);
+          // The tab still holds an assertion from an older policy contract.
+          // Re-mint it with the tab proof and replay the navigation once so a
+          // policy change never becomes a login loop; a genuinely blocked
+          // tenant still ends up at Billing & Plan on the retried request.
+          if (staleAssertionRedirect(response) && mapping) {
+            const refreshed = await refreshAssertion(mapping);
+            if (refreshed) {
+              try {
+                const retryHeaders = new Headers(headers);
+                retryHeaders.set(ASSERTION_HEADER, refreshed);
+                retryHeaders.set(
+                  PROOF_HEADER,
+                  await signedProof(
+                    mapping,
+                    event.request.method,
+                    `${url.pathname}${url.search}`
+                  )
+                );
+                retryHeaders.set(REQUEST_ID_HEADER, crypto.randomUUID());
+                response = await fetch(
+                  new Request(event.request, { headers: retryHeaders })
+                );
+              } catch {
+                // Fall back to the redirect the page can explain.
+              }
+            }
+          }
           if (response.ok && !response.redirected && requestedScope) {
             await cachePage(requestedScope, url, response.clone());
             if (warm) await warmAssetsFromHtml(response.clone());

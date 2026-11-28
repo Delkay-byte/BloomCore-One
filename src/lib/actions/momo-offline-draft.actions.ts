@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireTenantWorker, requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantWorker, requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import { normalizeMomoDay, summarizeMomoDay, type NormalizedMomoDay } from "@/lib/offline/momo-draft";
 
@@ -155,7 +155,7 @@ export async function getMyMomoDrafts(): Promise<MomoDraftResponse<MomoDraftView
 export async function getMomoDraftsForReview(
   status?: string
 ): Promise<MomoDraftResponse<MomoDraftView[]>> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const filter = ["pending", "applied", "rejected", "needs_review"].includes(status ?? "")
     ? status
     : undefined;
@@ -287,7 +287,7 @@ export async function rejectMomoDraft(input: {
   draftId: string;
   reason: string;
 }): Promise<MomoDraftResponse<{ draftId: string; status: string }>> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const reason = (input.reason ?? "").trim();
   if (reason.length < 10 || reason.length > 500) {
     return { success: false, error: "Enter a reason of at least 10 characters." };
@@ -345,7 +345,7 @@ export async function clearMomoDraftConflict(input: {
   draftId: string;
   reason: string;
 }): Promise<MomoDraftResponse<{ draftId: string; status: string }>> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const reason = (input.reason ?? "").trim();
   if (reason.length < 10 || reason.length > 500) {
     return { success: false, error: "Enter a reason of at least 10 characters." };

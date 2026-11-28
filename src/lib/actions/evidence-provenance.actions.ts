@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requireTenantContext } from "@/lib/tenant";
+import { requireTenantContext, enforcePaidOperations } from "@/lib/tenant";
 import {
   deriveProvenance,
   orderProvenanceTimeline,
@@ -36,8 +36,10 @@ export async function getTransactionProvenance(
   // Any signed-in member of the business may ask how a record is known; the answer is
   // read-only and tenant-scoped. It resolves through the business owner's session, and
   // the transaction lookup below is scoped to that tenant, so a worker in another
-  // business cannot read this record.
+  // business cannot read this record. The subscription gate applies like every
+  // other operational surface.
   const ctx = await requireTenantContext("admin");
+  await enforcePaidOperations(ctx.tenantId);
   const tenantId = ctx.tenantId;
 
   const transaction = await db.momoTransaction.findFirst({

@@ -10,7 +10,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- test assertions read untyped action payloads */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { prisma, cleanDatabase, createTestTenant } from "./setup";
+import { prisma, cleanDatabase, createTestTenant, seedActiveSubscription } from "./setup";
 
 // --- Auth + cache mocking so server actions can run in the test DB ----------
 const adminId = "test-admin-id";

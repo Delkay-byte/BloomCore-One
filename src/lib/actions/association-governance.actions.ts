@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import { buildCsv } from "@/lib/csv";
 import {
@@ -126,7 +126,7 @@ async function myAssociationRoles(
  * screens.
  */
 export async function getAssociationGovernance(): Promise<GovernanceResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const [associations, zones, roleRows, consentRows, myRoles] = await Promise.all([
     db.association.findMany({
       where: { tenantId: ctx.tenantId },
@@ -256,7 +256,7 @@ async function requireCapability(
   capability: AssociationCapability,
   opts: { allowTenantAdminFor?: AssociationCapability[] } = {}
 ): Promise<{ tenantId: string; userId: string; roles: AssociationRole[] }> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const roles = await myAssociationRoles(ctx.tenantId, ctx.userId);
   if (associationAllows(roles, capability)) return { ...ctx, roles };
   // A business administrator keeps the register they already had. That cover is
@@ -677,7 +677,7 @@ export async function withdrawAssociationConsent(input: {
 export async function exportAssociationReport(
   type: AssociationExportType
 ): Promise<{ success: boolean; error?: string; csv?: string; filename?: string }> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!isAssociationExportType(type)) {
     return { success: false, error: "Choose a report to export." };
   }

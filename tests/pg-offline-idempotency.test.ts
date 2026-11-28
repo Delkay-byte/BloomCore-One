@@ -31,6 +31,12 @@ vi.mock("@/lib/tenant", () => ({
     modules: ["susu"],
     momoEnabled: false,
     susuEnabled: true,
+  requireTenantAdminWithSubscription: async () => ({
+        userId: state.userId,
+        tenantId: state.tenantId,
+        role: "admin",
+        modules: ["susu"],
+      }) ,
   }),
 }));
 

@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 
 const { ctxHolder } = vi.hoisted(() => ({
   ctxHolder: { current: null as null | Record<string, unknown> },
@@ -26,6 +26,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
   requireTenantAdminSusu: async () => ctxHolder.current,
   requireTenantCustomer: async () => ctxHolder.current,
   getTenantContext: async () => ctxHolder.current,
@@ -74,6 +75,7 @@ beforeEach(async () => {
       susuEnabled: true,
     },
   });
+  await seedActiveSubscription(tenant.id);
   tenantId = tenant.id;
   const admin = await prisma.user.create({
     data: {
@@ -209,6 +211,7 @@ describe("roles", () => {
     const other = await prisma.businessTenant.create({
       data: { code: "AS-OTHER", name: "Other", status: "ACTIVE", susuEnabled: true },
     });
+  await seedActiveSubscription(other.id);
     const outsider = await prisma.user.create({
       data: {
         tenantId: other.id,
@@ -359,6 +362,7 @@ describe("exports", () => {
     const other = await prisma.businessTenant.create({
       data: { code: "AS-EXP-OTHER", name: "Other", status: "ACTIVE", susuEnabled: true },
     });
+  await seedActiveSubscription(other.id);
     await prisma.associationMember.create({
       data: {
         tenantId: other.id,

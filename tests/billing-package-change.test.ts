@@ -10,6 +10,7 @@ const { ctxHolder } = vi.hoisted(() => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
 }));
 
 import {

@@ -391,36 +391,60 @@ const TEMPLATES: Record<LegalInstrumentType, string> = {
   ].join("\n"),
 };
 
-/** Public addendum (Instrument 4) rendered without any unverified hosting claim. */
+/**
+ * Version of the plain-language public addendum.
+ *
+ * Deliberately separate from LEGAL_INSTRUMENT_VERSION: this text is a public
+ * explanation, not an executed agreement. Clarifying it must not re-open
+ * agreements whose approvals are bound to the contractual version, and the two
+ * documents must not be confused in document control.
+ */
+export const PUBLIC_PRIVACY_ADDENDUM_VERSION = "2026.11-public-1";
+
+/**
+ * Public addendum (Instrument 4).
+ *
+ * Written for a reader who does not know what a hash, a salt, a digest or an
+ * internal field is. It states the safeguards — thresholds, pseudonymisation,
+ * expiry, scrubbing, disclosure-log retention, challenge, human review,
+ * employment restrictions and breach handling — in ordinary words. It never
+ * names a secret, a secret-manager entry, an internal database field or a
+ * cryptographic mechanism, because none of those belong on a public page.
+ */
 export function renderPublicPrivacyAddendum(
   bloomcore: BloomCoreLegalProfile = bloomCoreLegalProfile(),
   infrastructure: InfrastructureStatement = infrastructureStatement()
 ): string {
   const hosting = infrastructure.configured
-    ? "Infrastructure is hosted by " + infrastructure.providers + " in " + infrastructure.regions + " under written processor safeguards compliant with Act 843 sections 18(2), 28 and 30, with RISK_INTELLIGENCE_SALT isolated in a separate secret manager."
-    : "The current hosting providers and regions, and the written processor safeguards that apply to them, are recorded in the Record of Processing Activities of BloomCore and are provided to the Data Protection Commission on request. Where personal data is stored or backed up outside Ghana, BloomCore relies on an adequacy finding or appropriate safeguards under Act 843 sections 18(2), 28 and 30. RISK_INTELLIGENCE_SALT is isolated in a separate secret manager.";
+    ? "The register is hosted by " + infrastructure.providers + " in " + infrastructure.regions + "."
+    : "The register is hosted by cloud providers; the current providers and countries are recorded in BloomCore's record of processing activities.";
+  const contact = bloomcore.contactEmail.includes("@")
+    ? "by email at " + bloomcore.contactEmail
+    : "using the contact channel published on the MaaCash contact page";
   const lines = [
     "MAACASH PLATFORM PRIVACY NOTICE ADDENDUM",
     "SHARED AGENT RISK INTELLIGENCE",
-    "Effective date: " + LEGAL_INSTRUMENT_EFFECTIVE_DATE + " | Document version: " + LEGAL_INSTRUMENT_VERSION,
+    "Plain-language version: " + PUBLIC_PRIVACY_ADDENDUM_VERSION + " | Effective date: " + LEGAL_INSTRUMENT_EFFECTIVE_DATE,
     "",
-    "Joint Controller: " + bloomcore.registeredName + ", Business Registration Number " + bloomcore.registrationNumber + ", registered office: " + bloomcore.registeredOffice + ". Privacy contact: " + bloomcore.contactEmail + ".",
+    "1. Who we are and who is responsible. " + bloomcore.registeredName + ", Business Registration Number " + bloomcore.registrationNumber + ", registered office: " + bloomcore.registeredOffice + ", runs the Shared Agent Risk Intelligence register together with each participating business under the Data Protection Act, 2012 (Act 843). For the register itself, the participating business and BloomCore are responsible together (joint controllers). For a business's own day-to-day accounting, staff and customer records, that business is the data controller and BloomCore handles those records only on its instructions as a data processor.",
     "",
-    "1. Scope and Role: This Addendum supplements the MaaCash Privacy Policy and explains how BloomCore operates Shared Agent Risk Intelligence as a Joint Controller with participating Ghanaian mobile-money and Susu businesses under the Data Protection Act, 2012 (Act 843). For single-tenant accounting and staff records, each participating business is the Data Controller and BloomCore is the Data Processor.",
+    "2. What the register holds. For a person the register holds a coded reference instead of a name, the kind of reconciliation problem recorded, how serious it is, when it was observed and when it expires, together with audit and disclosure records. Names, telephone numbers, customer records and free-text notes are not shared between participating businesses.",
     "",
-    "2. Categories of Data and Sub-Processors: MaaCash processes pseudonymous subjectKey digests, enumerated operational categories, severity levels, observation periods, 180-day expiry dates, tenant-scoped source references, audit trails and disclosure logs. " + hosting,
+    "3. When information is shared. Nothing about a person is disclosed to another business unless all of these are true: at least 20 active eligible businesses take part in the network; at least 3 independent other businesses have recorded live signals; and at least 2 independent businesses report the same kind of problem. A business that only queries the register never counts towards these numbers. A signal is a coded warning to check records, not evidence against a named person.",
     "",
-    "3. Lawful Basis and Thresholds: Processing relies on section 20(1)(e) legitimate interests in preventing recurrent reconciliation losses, supported by a documented balancing assessment. No disclosure is made unless at least 20 active eligible businesses participate, at least 3 independent other businesses have recorded live signals, and at least 2 independent businesses report the same category. A query-only business never counts toward the network threshold.",
+    "4. How the person is protected. The person is represented by a code, not a name. The code cannot be worked back into a name from what is disclosed, and the coding key is kept separately from the database and is never included in a disclosure. Only participating businesses that query the register may receive a disclosure, and they never receive another business's notes.",
     "",
-    "4. Retention and Deletion: Active signals expire at 180 days. Expired, withdrawn and resolved disputed signals are scrubbed of subjectKey, internalNote and sourceId after 90 days unless a scoped legal hold applies. Disclosure logs are de-identified after 24 months. Executed agreements, authority records and consent records are retained for the relationship duration plus 6 years as contractual records under NRCD 54 and Act 772 section 8.",
+    "5. Lawful basis. The register is used to prevent repeated reconciliation losses. We rely on the legitimate-interests ground in section 20(1) of Act 843, supported by a documented balancing assessment that weighs the interests of the businesses and of the people concerned.",
     "",
-    "5. Your Rights and How to Exercise Them: You may request access (s. 35), correction, blocking or erasure (s. 33), object (ss. 20(2) and 39), challenge a signal, request human review, or complain to the Data Protection Commission (s. 43) through your employer or through BloomCore " + (bloomcore.contactEmail.includes("@") ? "at " + bloomcore.contactEmail : "using the contact channel published on the MaaCash contact page") + ". We acknowledge within 3 business days, excluding weekends and gazetted Ghana public holidays, and resolve within 21 calendar days, with at most one reasoned extension of up to 14 calendar days notified before the original deadline. Challenged signals are frozen across all key versions while the case is open. Exercising a right never automatically affects employment.",
+    "6. How long it is kept. Active signals expire after 180 days. Once a signal has expired, been withdrawn, or been resolved through a dispute, the identifying references and internal notes are removed after 90 days unless a legal hold applies. Disclosure logs are de-identified after 24 months. Executed agreements, authority records and consent records are kept for the length of the relationship plus 6 years, which aligns with the limitation period for contract claims.",
     "",
-    "6. Security and Breach Notification: Access is restricted by role and tenant, actions are written to an immutable audit log, and the pseudonymisation key is held in a managed secret store separate from database credentials. A confirmed security compromise is notified to the Data Protection Commission and affected individuals under section 31, with an internal operational target of 72 hours from confirmation.",
+    "7. Your rights and how to use them. You may ask to see the information held about you (Act 843 s. 35), ask for it to be corrected (s. 33), ask for it to be blocked, erased or destroyed (s. 44), and object to processing (s. 39). You may also challenge a signal, ask for human review and have a fair opportunity to respond; a challenged signal is frozen while the case is open. You may complain to the Data Protection Commission of Ghana through its published channels. We aim to acknowledge a request within 3 business days, excluding weekends and gazetted Ghana public holidays, and to resolve it within 21 calendar days, with at most one reasoned extension of up to 14 calendar days notified before the original deadline. These are our service targets, not statutory deadlines. Exercising a right never automatically affects employment.",
     "",
-    "7. Automated Decisions and Non-Reliance: The register does not make, and must not be used to make, an automated employment decision. A disclosure band is a prompt to verify internal records. It is not proof of theft, fraud or misconduct and must not be the sole basis for dismissal, suspension or refusal of engagement. Any internal audit finding must be put to the individual with particulars and a fair opportunity to respond.",
+    "8. Security and breach handling. Access is limited by role and by business, actions are written to an audit trail, and the coding key is kept separately from database credentials. " + hosting + " Where information is stored or backed up outside Ghana, BloomCore requires its providers to protect it under written terms and keeps the transfer details in its record of processing activities. If a compromise is confirmed, BloomCore notifies the Data Protection Commission and affected individuals as required by Act 843 s. 31; we aim to do so within 72 hours of confirmation, as an internal operational target rather than a statutory deadline.",
     "",
-    "8. Contact and Complaints: BloomCore privacy contact: " + bloomcore.contactEmail + ". Data Protection Commission of Ghana: complaints may be submitted through the published channels of the Commission. This Addendum does not assert that any registration, approval or certification has been granted.",
+    "9. Automated decisions and fair treatment. The register does not make, and must not be used to make, an automated decision about a person's employment. A signal is not proof of theft, fraud or misconduct, and it must not be the only basis for dismissing, suspending or refusing to engage someone. Any finding must be put to the person with the details and a fair opportunity to respond.",
+    "",
+    "10. Contact and complaints. BloomCore privacy contact: " + contact + ". Complaints may also be made to the Data Protection Commission of Ghana through its published channels. This addendum does not claim that any registration, approval or certification has been granted.",
   ];
   const text = lines.join("\n");
   assertNoUnresolvedText(text);

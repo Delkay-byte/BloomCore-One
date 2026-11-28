@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import {
   coverageIsActive,
@@ -101,7 +101,7 @@ async function canManageSponsorship(tenantId: string, userId: string): Promise<b
 }
 
 export async function getSponsorshipOverview(): Promise<SponsorshipResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
 
   const [sponsorRows, sponsorshipRows, coverages, canManage] = await Promise.all([
@@ -218,7 +218,7 @@ export async function createSponsor(input: {
   annualCapPesewa?: number | null;
   subjectTenantId?: string | null;
 }): Promise<SponsorshipResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!(await canManageSponsorship(ctx.tenantId, ctx.userId))) {
     return { success: false, error: "Your association role does not allow managing sponsors." };
   }
@@ -287,7 +287,7 @@ export async function createSponsorshipAgreement(input: {
   reference?: string;
   notes?: string;
 }): Promise<SponsorshipResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!(await canManageSponsorship(ctx.tenantId, ctx.userId))) {
     return { success: false, error: "Your association role does not allow managing sponsorships." };
   }
@@ -405,7 +405,7 @@ export async function recordSponsorshipFunding(input: {
   fundedAt?: string;
   note?: string;
 }): Promise<SponsorshipResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!(await canManageSponsorship(ctx.tenantId, ctx.userId))) {
     return { success: false, error: "Your association role does not allow recording funding." };
   }
@@ -542,7 +542,7 @@ export async function recordSponsorshipCoverage(input: {
   amount: number;
   note?: string;
 }): Promise<SponsorshipResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!(await canManageSponsorship(ctx.tenantId, ctx.userId))) {
     return { success: false, error: "Your association role does not allow recording coverage." };
   }
@@ -640,7 +640,7 @@ export async function getSubscriptionSponsorshipCoverage(subjectTenantId: string
   endsAt: string | null;
   amountPesewa: number;
 }> {
-  await requireTenantAdmin();
+  await requireTenantAdminWithSubscription();
   const rows = await db.sponsorshipCoverage.findMany({
     where: { subjectTenantId, status: "active" },
     orderBy: { periodEnd: "desc" },

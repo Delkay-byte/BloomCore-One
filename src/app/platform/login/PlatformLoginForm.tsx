@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
 import { platformLogin } from "@/lib/actions/platform.actions";
 import PasswordInput from "@/components/PasswordInput";
@@ -33,21 +33,34 @@ export default function PlatformLoginForm({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [challenge, setChallenge] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const submittingRef = useRef(false);
+  // Mirrors the widget: with no inlined site key the widget is absent and the
+  // server flag alone decides, so the button must not wait for a token.
+  const turnstileConfigured = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
 
   async function handleSubmit(formData: FormData) {
+    // Single-flight: one Turnstile token may be verified exactly once, so a
+    // double click or a second Enter press must not dispatch the action twice.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     setError("");
-    if (!tabSessionsSupported()) {
-      setError(
-        "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
-      );
-      setLoading(false);
-      return;
-    }
     try {
+      if (!tabSessionsSupported()) {
+        setError(
+          "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
+        );
+        return;
+      }
+      if (turnstileConfigured && !String(formData.get("turnstileToken") ?? "")) {
+        setError("Complete the security check to continue.");
+        return;
+      }
       const result = await platformLogin(formData);
       if (!result || !result.success) {
         setError(result?.error || "Login failed");
+        setTurnstileToken("");
         setChallenge((value) => value + 1);
         return;
       }
@@ -75,6 +88,9 @@ export default function PlatformLoginForm({
       if (isRedirectError(err)) throw err;
       setError("An unexpected error occurred");
     } finally {
+      // Release the single-flight guard once the action has settled, otherwise
+      // the first failed attempt would leave the form permanently inert.
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -141,8 +157,14 @@ export default function PlatformLoginForm({
             <TurnstileWidget
               action={TURNSTILE_ACTIONS.platformLogin}
               resetSignal={challenge}
+              onTokenChange={setTurnstileToken}
             />
-            <button type="submit" className="btn btn-primary w-full" disabled={loading}>
+            <button
+              type="submit"
+              className="btn btn-primary w-full"
+              disabled={loading || (turnstileConfigured && !turnstileToken)}
+              aria-busy={loading}
+            >
               {loading ? (
                 <>
                   <span className="spinner spinner-sm" aria-hidden /> Signing in…

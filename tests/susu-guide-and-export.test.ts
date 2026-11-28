@@ -8,7 +8,7 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { SignJWT } from "jose";
-import { prisma, cleanDatabase, createTestAdmin, createTestTenant } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, createTestTenant, seedActiveSubscription } from "./setup";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),

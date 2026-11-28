@@ -114,10 +114,18 @@ describe("subscription access states", () => {
     expect(access.headline).toBe("Choose a package");
   });
 
-  it("keeps a legacy active business with no subscription grandfathered", async () => {
+  it("sends an active business that has never purchased a package to Billing & Plan", async () => {
+    // The owner's global subscription policy: an ordinary business without a
+    // confirmed active package cannot operate, even if it predates billing.
+    // Records stay safe; Billing & Plan explains exactly what is needed.
     const t = await tenant("ACTIVE");
     const access = await resolveSubscriptionAccess(t.id, NOW);
-    expect(access).toMatchObject({ reason: "none", operable: true, billingRequired: false });
+    expect(access).toMatchObject({
+      reason: "pending_payment",
+      operable: false,
+      billingRequired: true,
+    });
+    expect(access.headline).toBe("Choose a package");
   });
 
   it("reports failed, suspended, cancelled and refunded packages separately", async () => {

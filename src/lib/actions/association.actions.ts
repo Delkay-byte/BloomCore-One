@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import {
@@ -108,7 +108,7 @@ function revalidateAssociation() {
 }
 
 export async function getAssociationDashboard(): Promise<AssociationDashboard> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const [members, sponsorships, trainings] = await Promise.all([
     db.associationMember.findMany({
       where: { tenantId: ctx.tenantId },
@@ -227,7 +227,7 @@ export async function createAssociationMember(input: {
   joinedAt?: string;
   notes?: string;
 }): Promise<AssociationActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = associationMemberSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
   const values = parsed.data;
@@ -278,7 +278,7 @@ export async function updateAssociationMemberStatus(input: {
   memberId: string;
   status: string;
 }): Promise<AssociationActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = associationMemberStatusSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
   const values = parsed.data;
@@ -326,7 +326,7 @@ export async function createAssociationSponsorship(input: {
   reference?: string;
   notes?: string;
 }): Promise<AssociationActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = associationSponsorshipSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
   const values = parsed.data;
@@ -384,7 +384,7 @@ export async function updateAssociationSponsorshipStatus(input: {
   sponsorshipId: string;
   status: string;
 }): Promise<AssociationActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = associationSponsorshipStatusSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
   const values = parsed.data;
@@ -426,7 +426,7 @@ export async function createAssociationTraining(input: {
   certificateReference?: string;
   notes?: string;
 }): Promise<AssociationActionResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = associationTrainingSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
   const values = parsed.data;

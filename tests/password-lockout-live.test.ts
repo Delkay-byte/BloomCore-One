@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prisma, cleanDatabase, createTestAdmin } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, seedActiveSubscription } from "./setup";
 import { accountThrottleKey, clearThrottle, pairThrottleKey } from "@/lib/security/login-throttle";
 
 const { mockCookieStore } = vi.hoisted(() => ({

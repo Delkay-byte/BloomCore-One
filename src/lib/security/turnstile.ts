@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { sha256 } from "./crypto";
-import { turnstileConfig } from "./config";
+import { normalizeTurnstileHostname, turnstileConfig } from "./config";
 import { logSecurityEvent } from "./log";
 
 /**
@@ -130,9 +130,13 @@ export async function verifyTurnstile(
   if (input.ip) body.set("remoteip", input.ip);
   // Cloudflare's documented idempotency support: a retried request with the
   // same key returns the original verdict instead of "timeout-or-duplicate".
-  // The key is derived from the token, so it is stable across retries of the
-  // same challenge and different for a fresh challenge.
-  body.set("idempotency_key", `maacash-${sha256(token).slice(0, 48)}`);
+  // The key must be a UUID and is derived from the token, so it is stable
+  // across our own retry of one challenge and fresh for a new challenge.
+  const digest = sha256(token);
+  body.set(
+    "idempotency_key",
+    `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`
+  );
 
   const doFetch = input.fetchImpl ?? fetch;
   const attempt = async (): Promise<
@@ -146,8 +150,21 @@ export async function verifyTurnstile(
         signal: AbortSignal.timeout(config.timeoutMs),
         cache: "no-store",
       });
-      if (!http.ok) return { failure: "unavailable" };
-      return { response: (await http.json()) as SiteVerifyResponse };
+      // Cloudflare reports definitive rejections with HTTP 400 while still
+      // sending the normal JSON envelope. Reading the body before the status
+      // keeps a real verdict (invalid secret, duplicate token, rejected
+      // response) from being misdiagnosed as "service unavailable" and retried.
+      const payload = (await http.json().catch(() => null)) as SiteVerifyResponse | null;
+      if (payload && typeof payload === "object") {
+        const codes = sanitizeErrorCodes(payload["error-codes"]);
+        // Any well-formed verdict counts, whatever the HTTP status: Cloudflare
+        // returns the same envelope for success, definitive rejection and
+        // invalid-secret configuration errors.
+        if (typeof payload.success === "boolean") {
+          return { response: { ...payload, "error-codes": codes } };
+        }
+      }
+      return { failure: "unavailable" };
     } catch {
       return { failure: "unavailable" };
     }
@@ -169,7 +186,9 @@ export async function verifyTurnstile(
     return { ok: false, reason: reasonForErrorCodes(codes), errorCodes: codes };
   }
 
-  const hostname = response.hostname?.toLowerCase();
+  const hostname = response.hostname
+    ? normalizeTurnstileHostname(response.hostname)
+    : "";
   if (!hostname || !config.allowedHostnames.includes(hostname)) {
     return { ok: false, reason: "hostname", errorCodes: ["hostname-mismatch"] };
   }
@@ -183,12 +202,30 @@ export async function verifyTurnstile(
     if (!Number.isFinite(issuedAt) || now - issuedAt > TOKEN_MAX_AGE_MS) {
       return { ok: false, reason: "expired", errorCodes: ["challenge-too-old"] };
     }
+    // A timestamp in the future means the response cannot be trusted (replayed
+    // or forged); a small clock skew is tolerated.
+    if (issuedAt - now > 60_000) {
+      return { ok: false, reason: "rejected", errorCodes: ["challenge-from-future"] };
+    }
   } else {
     // Cloudflare always returns this field; absence means an untrusted response.
     return { ok: false, reason: "rejected", errorCodes: ["missing-challenge-ts"] };
   }
 
-  const firstUse = await markTokenUsed(token, now);
+  let firstUse: boolean;
+  try {
+    firstUse = await markTokenUsed(token, now);
+  } catch {
+    // The ledger is a write path, so a database problem must fail closed here
+    // rather than escape as an unhandled error from a login attempt.
+    logSecurityEvent({
+      event: "turnstile.ledger_unavailable",
+      outcome: "error",
+      actorType: "anonymous",
+      reason: "token-ledger-write-failed",
+    });
+    return { ok: false, reason: "unavailable" };
+  }
   if (!firstUse) return { ok: false, reason: "replay", errorCodes: ["token-already-consumed"] };
 
   // Opportunistic cleanup of the single-use ledger.

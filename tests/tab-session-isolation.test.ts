@@ -104,10 +104,13 @@ describe("middleware tab assertion", () => {
     const { NextRequest } = await import("next/server");
     const { middleware } = await import("../src/middleware");
     const admin = await createTestAdmin();
+    // A current assertion carries the signed policy version and the
+    // server-resolved subscription state; anything less is refreshed.
     const assertion = await createTabAssertion({
       sessionId: randomUUID(),
       module: "admin",
       payload: adminPayload(admin.id, randomUUID()),
+      subscription: { ok: true, reason: "active" },
     });
 
     const withAssertion = new NextRequest(
