@@ -131,7 +131,7 @@ npx vitest run tests/legal-instruments.test.ts tests/public-site-cleanup.test.ts
 
 Result: **6 files, 69 tests passed** (2026-11-28).
 
-Full gate: typecheck passed; lint 0 errors (217 pre-existing warnings); unit suite 187 files / 2,148 tests passed; PostgreSQL suite 15 files / 61 tests passed on a disposable local database; production build passed. End-to-end not run.
+Full gate: typecheck passed; lint 0 errors (217 pre-existing warnings); unit suite 187 files / 2,148 tests passed; PostgreSQL suite 15 files / 61 tests passed on a disposable local database; production build passed; mobile-Chromium end-to-end suite 21 tests passed.
 
 ## 8. What is not done
 

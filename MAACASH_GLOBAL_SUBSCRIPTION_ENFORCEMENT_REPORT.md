@@ -168,7 +168,7 @@ The individual gates were run directly:
 | PostgreSQL | `npm run test:pg` | 15 files, 61 tests passed (disposable PostgreSQL 16.15, loopback, database `maacash_test_gate`) |
 | Lint | `npm run lint` | 0 errors, 217 pre-existing warnings |
 | Production build | `npm run build` | passed (Next.js 16.4.6, 24 static pages generated) |
-| End-to-end | `npm run test:e2e` | **not run** in this pass |
+| End-to-end (mobile Chromium, as CI runs it) | `npm run test:e2e -- --project=mobile-chromium` | 21 tests passed (3.4 min) |
 
 The first PostgreSQL run failed 12 tests in four files because those fixtures created a tenant without a package, which the new global policy correctly blocks. Each fixture now seeds a confirmed package (the same shape the SQLite fixtures use); the rerun passed 61/61. No gate was weakened, no timeout raised and no assertion relaxed.
 

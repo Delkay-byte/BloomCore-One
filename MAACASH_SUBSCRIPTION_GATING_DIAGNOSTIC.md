@@ -222,7 +222,7 @@ because that needs a new deployment token and an owner decision.
 
 **Gate results (2026-11-28):** typecheck passed; lint 0 errors (217
 pre-existing warnings); SQLite suite 187 files / 2,148 tests passed;
-PostgreSQL suite 15 files / 61 tests passed; build passed. Four PostgreSQL
+PostgreSQL suite 15 files / 61 tests passed; build passed; mobile-Chromium end-to-end suite 21 tests passed. Four PostgreSQL
 fixtures initially failed because they created a tenant without a package — the
 new policy working as intended — and were corrected to seed a confirmed
 package.
