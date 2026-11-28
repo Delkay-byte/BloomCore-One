@@ -42,7 +42,11 @@ vi.mock("@/lib/tenant", async () => {
       return ctx;
     },
     requireTenantAdmin: async () => {
-    requireTenantAdminWithSubscription: async () => {,
+      const ctx = context();
+      if (!ctx || ctx.role !== "admin") throw new Error("REDIRECT:/unauthorized");
+      return ctx;
+    },
+    requireTenantAdminWithSubscription: async () => {
       const ctx = context();
       if (!ctx || ctx.role !== "admin") throw new Error("REDIRECT:/unauthorized");
       return ctx;

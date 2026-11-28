@@ -198,7 +198,13 @@ export async function cleanDatabase() {
  * code so multiple tenants can coexist in isolation tests.
  */
 export async function createTestTenant(
-  options: { momo?: boolean; susu?: boolean; name?: string } = {}
+  options: {
+    momo?: boolean;
+    susu?: boolean;
+    name?: string;
+    /** Default true. Set false for no-package tenants (trials, billing flows). */
+    subscription?: boolean;
+  } = {}
 ) {
   const momoEnabled = options.momo ?? true;
   const susuEnabled = options.susu ?? true;
@@ -215,7 +221,7 @@ export async function createTestTenant(
   // Under the global subscription policy test tenants represent paying
   // businesses; tests that exercise unpaid behaviour create their own blocked
   // tenants directly and assert the redirect.
-  await seedActiveSubscription(tenant.id);
+  if (options.subscription ?? true) await seedActiveSubscription(tenant.id);
   return tenant;
 }
 
@@ -245,7 +251,7 @@ export async function createTestAdmin(options: {
   // A caller-supplied tenant was created outside this helper: it still needs
   // a confirmed package, otherwise every gated action redirects to Billing.
   // Idempotent — the caller may already have seeded one via createTestTenant.
-  if (options.tenantId != null) {
+  if (options.tenantId != null && (options.subscription ?? true)) {
     const existing = await prisma.zeliSubscription.findFirst({
       where: { tenantId: options.tenantId, status: "active" },
       select: { id: true },

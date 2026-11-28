@@ -5,7 +5,21 @@ import type { TenantContext } from "@/lib/tenant";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => {
-  requireTenantAdminWithSubscription: async () => {,
+    const tenant = await prisma.businessTenant.findFirstOrThrow();
+    const admin = await prisma.user.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    const ctx: TenantContext = {
+      tenantId: tenant.id,
+      tenantCode: tenant.code,
+      tenantName: tenant.name,
+      momoEnabled: true,
+      susuEnabled: true,
+      userId: admin.id,
+      role: "admin",
+      modules: ["momo", "susu"],
+    };
+    return ctx;
+  },
+  requireTenantAdminWithSubscription: async () => {
     const tenant = await prisma.businessTenant.findFirstOrThrow();
     const admin = await prisma.user.findFirstOrThrow({ where: { tenantId: tenant.id } });
     const ctx: TenantContext = {
@@ -45,11 +59,13 @@ beforeEach(async () => {
 
 describe("owner-configured trial policy", () => {
   it("grants one audited trial with the configured duration", async () => {
-    const tenant = await createTestTenant();
-    await createTestAdmin({ tenantId: tenant.id });
+    // A trial requires no active package: this tenant must not be seeded one.
+    const tenant = await createTestTenant({ subscription: false });
+    await createTestAdmin({ tenantId: tenant.id, subscription: false });
     const plan = await trialPlan(7);
     const before = Date.now();
     const result = await startZeliTrial(plan.code);
+    if (!result.success) console.log("TRIAL-ERROR:", result.error);
     expect(result.success).toBe(true);
 
     const subscription = await prisma.zeliSubscription.findFirstOrThrow({
@@ -68,8 +84,8 @@ describe("owner-configured trial policy", () => {
   });
 
   it("refuses a second trial for the same business", async () => {
-    const tenant = await createTestTenant();
-    await createTestAdmin({ tenantId: tenant.id });
+    const tenant = await createTestTenant({ subscription: false });
+    await createTestAdmin({ tenantId: tenant.id, subscription: false });
     const plan = await trialPlan();
     expect((await startZeliTrial(plan.code)).success).toBe(true);
     const second = await startZeliTrial(plan.code);
@@ -81,8 +97,8 @@ describe("owner-configured trial policy", () => {
   });
 
   it("refuses a package that does not publish a trial", async () => {
-    const tenant = await createTestTenant();
-    await createTestAdmin({ tenantId: tenant.id });
+    const tenant = await createTestTenant({ subscription: false });
+    await createTestAdmin({ tenantId: tenant.id, subscription: false });
     const plan = await trialPlan(0);
     const result = await startZeliTrial(plan.code);
     expect(result.success).toBe(false);
@@ -92,8 +108,8 @@ describe("owner-configured trial policy", () => {
   });
 
   it("refuses a trial while Zeli is globally unavailable", async () => {
-    const tenant = await createTestTenant();
-    await createTestAdmin({ tenantId: tenant.id });
+    const tenant = await createTestTenant({ subscription: false });
+    await createTestAdmin({ tenantId: tenant.id, subscription: false });
     const plan = await trialPlan();
     await prisma.zeliAvailability.upsert({
       where: { id: "global" },

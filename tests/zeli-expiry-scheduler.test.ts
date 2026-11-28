@@ -30,6 +30,8 @@ describe("Zeli expiry scheduler wiring", () => {
     let prevVitest: string | undefined;
     let prevScheduler: string | undefined;
     let prevInterval: string | undefined;
+    let prevReminderScheduler: string | undefined;
+    let prevReminderInterval: string | undefined;
     let setIntervalMock: ReturnType<typeof vi.spyOn> | undefined;
 
     beforeEach(() => {
@@ -37,6 +39,8 @@ describe("Zeli expiry scheduler wiring", () => {
       prevVitest = process.env.VITEST;
       prevScheduler = process.env.ZELI_EXPIRY_SCHEDULER;
       prevInterval = process.env.ZELI_EXPIRY_INTERVAL_MS;
+      prevReminderScheduler = process.env.MAACASH_SUBSCRIPTION_REMINDER_SCHEDULER;
+      prevReminderInterval = process.env.MAACASH_SUBSCRIPTION_REMINDER_INTERVAL_MS;
       process.env.NEXT_RUNTIME = "nodejs";
       delete process.env.VITEST;
       delete process.env.ZELI_EXPIRY_SCHEDULER;
@@ -71,7 +75,9 @@ describe("Zeli expiry scheduler wiring", () => {
       // CI runner can take longer than waitFor's 1 s default to resolve it; the
       // assertion is unchanged, only the harness budget is raised.
       await vi.waitFor(() => expect(expire).toHaveBeenCalledTimes(1), { timeout: 10_000 });
-      expect(setIntervalMock).toHaveBeenCalledTimes(1);
+      // One interval for the Zeli sweep plus one for the subscription
+      // reminder sweep; a repeated register() must not add either again.
+      expect(setIntervalMock).toHaveBeenCalledTimes(2);
     }, 20_000);
 
     it("honours the explicit disabled switch", async () => {
