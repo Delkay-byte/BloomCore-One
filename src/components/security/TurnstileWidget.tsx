@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { activeTokenForAction } from "@/lib/security/turnstile-actions";
+import {
+  isRetryableTurnstileError,
+  normalizeTurnstileErrorCode,
+  retryDelayForAttempt,
+} from "@/lib/security/turnstile-client";
 
 /**
  * Cloudflare Turnstile widget.
@@ -13,6 +18,13 @@ import { activeTokenForAction } from "@/lib/security/turnstile-actions";
  * The widget exposes loading, success, failure and expiry states. Both `action`
  * and `resetSignal` are part of the widget identity: changing either unmounts
  * the old challenge and mounts a fresh one.
+ *
+ * A rendered widget is not a solved challenge. `ready` means a token was
+ * actually issued; until then the submit button that consumes this widget must
+ * stay disabled, otherwise the server correctly rejects the empty submission.
+ * Retryable Cloudflare failures (300*, 600*, 110600, 110620, 200500) are
+ * retried with backoff because Cloudflare documents them as retryable;
+ * configuration failures surface a manual retry instead of looping forever.
  */
 
 interface TurnstileApi {
@@ -25,7 +37,7 @@ interface TurnstileApi {
       size?: "normal" | "compact" | "flexible";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
-      "error-callback"?: () => void;
+      "error-callback"?: (code?: string | number) => void;
       "timeout-callback"?: () => void;
     }
   ) => string;
@@ -94,6 +106,42 @@ function TurnstileRenderer({
   useEffect(() => {
     let cancelled = false;
     let widgetId: string | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retries = 0;
+
+    const clearRetry = () => {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const fail = () => {
+      if (cancelled) return;
+      onToken("");
+      onStatus("error");
+    };
+
+    /** Retry only the codes Cloudflare marks as retryable, with backoff. */
+    const retryOrFail = (retryable: boolean) => {
+      if (cancelled) return;
+      const delay = retryable ? retryDelayForAttempt(retries) : null;
+      if (delay === null) {
+        fail();
+        return;
+      }
+      retries += 1;
+      onStatus("loading");
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (cancelled || !widgetId || !window.turnstile) return;
+        try {
+          window.turnstile.reset(widgetId);
+        } catch {
+          fail();
+        }
+      }, delay);
+    };
 
     loadTurnstileScript()
       .then(() => {
@@ -105,22 +153,29 @@ function TurnstileRenderer({
           size: "flexible",
           callback: (value) => {
             if (cancelled) return;
+            retries = 0;
             onToken(value);
             onStatus("ready");
           },
           "expired-callback": () => {
-            if (!cancelled) onToken("");
-          },
-          "timeout-callback": () => {
-            if (!cancelled) onToken("");
-          },
-          "error-callback": () => {
             if (cancelled) return;
             onToken("");
-            onStatus("error");
+            retries = 0;
+            retryOrFail(true);
+          },
+          "timeout-callback": () => {
+            if (cancelled) return;
+            onToken("");
+            retryOrFail(true);
+          },
+          "error-callback": (code) => {
+            if (cancelled) return;
+            onToken("");
+            retryOrFail(isRetryableTurnstileError(normalizeTurnstileErrorCode(code)));
           },
         });
-        onStatus("ready");
+        // Status intentionally stays "loading": a mounted iframe is not a
+        // solved challenge, only the token callback is.
       })
       .catch(() => {
         if (!cancelled) onStatus("error");
@@ -128,6 +183,7 @@ function TurnstileRenderer({
 
     return () => {
       cancelled = true;
+      clearRetry();
       if (widgetId && window.turnstile) {
         try {
           window.turnstile.remove(widgetId);
@@ -146,11 +202,18 @@ export interface TurnstileWidgetProps {
   action: string;
   /** Increment after a failed submission to request a fresh token. */
   resetSignal?: number;
+  /**
+   * Called with the token when the challenge is solved and with an empty string
+   * whenever the token is cleared (reset, expiry, error). Forms must keep their
+   * submit button disabled while this value is empty and a site key is set.
+   */
+  onTokenChange?: (token: string) => void;
 }
 
 export default function TurnstileWidget({
   action,
   resetSignal = 0,
+  onTokenChange,
 }: TurnstileWidgetProps) {
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
   // Token and status are tagged with the action and reset generation that
@@ -167,6 +230,15 @@ export default function TurnstileWidget({
     status: WidgetStatus;
   }>({ action, resetSignal, status: "loading" });
   const [identity, setIdentity] = useState({ action, resetSignal });
+  const [retrySignal, setRetrySignal] = useState(0);
+
+  // Keep the latest caller callback without making it an effect dependency:
+  // an inline arrow in the parent must not remount the challenge on every
+  // keystroke of the form around it.
+  const onTokenChangeRef = useRef(onTokenChange);
+  useEffect(() => {
+    onTokenChangeRef.current = onTokenChange;
+  }, [onTokenChange]);
 
   // React's "adjust state when a prop changes" pattern. Switching roles (or
   // resetting) must permanently discard the previous challenge: returning to
@@ -187,9 +259,17 @@ export default function TurnstileWidget({
       : "loading";
   const statusId = useId();
 
+  // A role switch or an explicit reset invalidates whatever token the parent is
+  // still holding, so it cannot keep a submit button enabled for a challenge
+  // that no longer exists in the DOM.
+  useEffect(() => {
+    onTokenChangeRef.current?.("");
+  }, [action, resetSignal]);
+
   const handleToken = useCallback(
     (value: string) => {
       setChallenge({ action, resetSignal, token: value });
+      onTokenChangeRef.current?.(value);
     },
     [action, resetSignal]
   );
@@ -199,6 +279,12 @@ export default function TurnstileWidget({
     },
     [action, resetSignal]
   );
+  const handleManualRetry = useCallback(() => {
+    setChallenge({ action, resetSignal, token: "" });
+    setStatusState({ action, resetSignal, status: "loading" });
+    onTokenChangeRef.current?.("");
+    setRetrySignal((value) => value + 1);
+  }, [action, resetSignal]);
 
   if (!siteKey) return null;
 
@@ -209,7 +295,7 @@ export default function TurnstileWidget({
       data-turnstile-state={status}
     >
       <TurnstileRenderer
-        key={`${action}:${resetSignal}`}
+        key={`${action}:${resetSignal}:${retrySignal}`}
         action={action}
         siteKey={siteKey}
         onToken={handleToken}
@@ -223,11 +309,20 @@ export default function TurnstileWidget({
         aria-live="polite"
       >
         {status === "error"
-          ? "Security check could not load. Refresh the page or contact support."
+          ? "The security check could not complete. Retry the check, or refresh the page if it keeps failing."
           : token
             ? "Security check complete."
             : "Complete the security check to continue."}
       </p>
+      {status === "error" && (
+        <button
+          type="button"
+          className="turnstile-retry"
+          onClick={handleManualRetry}
+        >
+          Retry security check
+        </button>
+      )}
       <noscript>
         <p className="turnstile-status">
           JavaScript is required to complete the security check.

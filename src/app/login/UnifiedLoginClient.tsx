@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { unifiedLogin } from "@/lib/actions/auth.actions";
 import PasswordInput from "@/components/PasswordInput";
 import Notice from "@/components/ui/Notice";
@@ -166,6 +166,11 @@ export default function UnifiedLoginClient({
   const [emailUnverified, setEmailUnverified] = useState("");
   const [loading, setLoading] = useState(false);
   const [challenge, setChallenge] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const submittingRef = useRef(false);
+  // Mirrors the widget: with no inlined site key the widget is absent and the
+  // server flag alone decides, so the button must not wait for a token.
+  const turnstileConfigured = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
 
   const selectedConfig = selectedRole ? ROLE_BY_KEY[selectedRole] : null;
   // Surface the "password reset successful" notice from the ?reason deep link.
@@ -173,21 +178,31 @@ export default function UnifiedLoginClient({
   const passwordUpgraded = sp.reason === "password_upgraded";
 
   async function handleSubmit(formData: FormData) {
+    // Single-flight: one Turnstile token may be verified exactly once, so a
+    // double click or a second Enter press must not dispatch the action twice.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     setError("");
-    if (!tabSessionsSupported()) {
-      setError(
-        "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
-      );
-      setLoading(false);
-      return;
-    }
     try {
+      if (!tabSessionsSupported()) {
+        setError(
+          "This browser cannot safely support independent tab sessions. Enable service workers and site storage, or use a current browser."
+        );
+        return;
+      }
+      // Submitting before the challenge is solved would reach the server as a
+      // missing token and surface as a generic security failure.
+      if (turnstileConfigured && !String(formData.get("turnstileToken") ?? "")) {
+        setError("Complete the security check to continue.");
+        return;
+      }
       const result = await unifiedLogin(formData);
       if (!result || !result.success) {
         if (result?.adminLogin) setInvalidAdmin(true);
         setEmailUnverified(result?.emailUnverified ? result.email ?? "" : "");
         setError(result?.error || "Login failed");
+        setTurnstileToken("");
         setChallenge((value) => value + 1);
         return;
       }
@@ -215,6 +230,9 @@ export default function UnifiedLoginClient({
       if (isRedirectError(err)) throw err;
       setError(staleLoginMessage(err));
     } finally {
+      // Release the single-flight guard once the action has settled, otherwise
+      // the first failed attempt would leave the form permanently inert.
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -426,12 +444,13 @@ export default function UnifiedLoginClient({
             <TurnstileWidget
               action={turnstileActionForRole(selectedRole)}
               resetSignal={challenge}
+              onTokenChange={setTurnstileToken}
             />
 
             <button
               type="submit"
               className="btn btn-primary w-full py-3"
-              disabled={loading}
+              disabled={loading || (turnstileConfigured && !turnstileToken)}
               aria-busy={loading}
             >
               {loading ? (

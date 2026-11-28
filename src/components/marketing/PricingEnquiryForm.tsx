@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { submitAccountEnquiry } from "@/lib/actions/account-enquiry.actions";
 import { ENQUIRY_PACKAGES } from "@/lib/pricing/catalogue";
@@ -38,16 +38,22 @@ export default function PricingEnquiryForm({
   const [error, setError] = useState("");
   const [reference, setReference] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
+  const submittingRef = useRef(false);
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A Turnstile token is single use, so a double submit would burn it and
+    // return a replay error for a request the user only made once.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const token = String(form.get("turnstileToken") ?? "").trim();
     setError("");
 
     if (siteKey && !token) {
+      submittingRef.current = false;
       setError("Complete the security check above, then send the request.");
       return;
     }
@@ -77,6 +83,7 @@ export default function PricingEnquiryForm({
       setError("The request could not be sent. Please try again.");
       setResetSignal((value) => value + 1);
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }

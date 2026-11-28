@@ -159,12 +159,33 @@ export interface TurnstileConfig {
 
 const DEFAULT_TURNSTILE_HOSTNAMES = ["maacash.bloomcoretech.com"];
 
+/**
+ * Turnstile compares an exact hostname. Operators paste hostnames from
+ * dashboards and docs in several shapes ("https://Maacash.example.com/",
+ * "example.com:443", "example.com."). Normalise both the allow-list and the
+ * value Cloudflare returns through one function so a correctly configured
+ * deployment can never fail with a phantom hostname mismatch.
+ */
+export function normalizeTurnstileHostname(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/:\d+$/, "")
+    .replace(/\.$/, "");
+}
+
 export function turnstileConfig(): TurnstileConfig {
   const enabled = envBoolean("TURNSTILE_ENABLED", false);
-  const allowedHostnames = (process.env.TURNSTILE_ALLOWED_HOSTNAMES ?? "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
+  const allowedHostnames = Array.from(
+    new Set(
+      (process.env.TURNSTILE_ALLOWED_HOSTNAMES ?? "")
+        .split(",")
+        .map(normalizeTurnstileHostname)
+        .filter(Boolean)
+    )
+  );
 
   return {
     enabled,

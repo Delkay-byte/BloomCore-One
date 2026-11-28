@@ -8,7 +8,7 @@ import {
   registerFailure,
   throttleKeys,
 } from "./login-throttle";
-import { verifyTurnstile } from "./turnstile";
+import { verifyTurnstile, type TurnstileVerificationResult } from "./turnstile";
 import { recordSecurityEvent } from "./events";
 
 /**
@@ -42,6 +42,26 @@ export interface LoginGuardOptions {
   action: string;
   turnstileToken?: string | null;
   now?: number;
+}
+
+/**
+ * One Turnstile failure message per category. The prefix stays constant so
+ * existing security tests keep matching, while the detail tells an honest user
+ * what to do next instead of looping on "complete the challenge again".
+ */
+function describeTurnstileFailure(
+  reason: TurnstileVerificationResult["reason"]
+): string {
+  if (reason === "replay") {
+    return "Security verification failed: that check was already used. Complete the new security check and try again.";
+  }
+  if (reason === "missing") {
+    return "Security verification failed: complete the security check before signing in.";
+  }
+  if (reason === "unavailable") {
+    return "Security verification failed because the check is temporarily unavailable. Please try again in a moment.";
+  }
+  return "Security verification failed. Please complete the challenge again and retry.";
 }
 
 export async function guardLogin(
@@ -126,8 +146,7 @@ export async function guardLogin(
     });
     return {
       ok: false,
-      error:
-        "Security verification failed. Please complete the challenge again and retry.",
+      error: describeTurnstileFailure(turnstile.reason),
     };
   }
 
