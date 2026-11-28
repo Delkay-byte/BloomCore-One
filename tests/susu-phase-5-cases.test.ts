@@ -6,7 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 import {
   createTenantWithBranch,
   createBranch,

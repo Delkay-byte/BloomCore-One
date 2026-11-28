@@ -5,6 +5,7 @@ import type { TenantContext } from "@/lib/tenant";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => {
+  requireTenantAdminWithSubscription: async () => {,
     const tenant = await prisma.businessTenant.findFirstOrThrow();
     const admin = await prisma.user.findFirstOrThrow({ where: { tenantId: tenant.id } });
     const ctx: TenantContext = {

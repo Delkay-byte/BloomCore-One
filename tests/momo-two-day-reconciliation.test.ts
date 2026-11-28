@@ -22,7 +22,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import bcrypt from "bcryptjs";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -129,6 +129,7 @@ describe("Two consecutive MoMo end-of-day reconciliations", () => {
         onboardingStatus: "COMPLETED",
       },
     });
+  await seedActiveSubscription(tenant.id);
     const location = await prisma.location.create({
       data: {
         tenantId: tenant.id,
@@ -310,6 +311,7 @@ describe("Two consecutive MoMo end-of-day reconciliations", () => {
         onboardingStatus: "COMPLETED",
       },
     });
+  await seedActiveSubscription(tenant.id);
     const location = await prisma.location.create({
       data: {
         tenantId: tenant.id,

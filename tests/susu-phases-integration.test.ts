@@ -17,7 +17,7 @@ import {
   stepUpContextHash,
   stepUpSessionBinding,
 } from "@/lib/security/step-up";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 import { assignCustomerToCollector, transferCustomerAssignment } from "@/lib/actions/susu-assignment";
 import { changeCollectorLifecycleStatus } from "@/lib/actions/susu-collector-lifecycle";
 import { recordRemittance } from "@/lib/actions/susu-collector.actions";
@@ -116,6 +116,7 @@ async function fixture() {
       onboardingStatus: "COMPLETED",
     },
   });
+  await seedActiveSubscription(tenant.id);
   const branchA = await prisma.location.create({
     data: { tenantId: tenant.id, name: "Accra", code: `XPACC-${seq}`, status: "active" },
   });

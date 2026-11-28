@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "crypto";
 import { SignJWT } from "jose";
 import { createSessionRecord } from "@/lib/security/session-store";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 import {
   acknowledgeRemittanceReceipt,
   declareRemittance,
@@ -139,6 +139,7 @@ async function fixture() {
       onboardingStatus: "COMPLETED",
     },
   });
+  await seedActiveSubscription(tenant.id);
 
   const branchA = await prisma.location.create({
     data: { tenantId: tenant.id, name: "Accra", code: `ACC-${seq}`, status: "active" },

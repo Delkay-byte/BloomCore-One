@@ -7,7 +7,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
-import { prisma, cleanDatabase, createTestAdmin } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, seedActiveSubscription } from "./setup";
 import {
   buildAnomalyTriage,
   getAnomalyScoringProvider,

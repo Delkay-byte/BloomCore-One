@@ -202,7 +202,7 @@ export async function createTestTenant(
 ) {
   const momoEnabled = options.momo ?? true;
   const susuEnabled = options.susu ?? true;
-  return prisma.businessTenant.create({
+  const tenant = await prisma.businessTenant.create({
     data: {
       code: `T-${randomBytes(3).toString("hex").toUpperCase()}`,
       name: options.name ?? "Test Tenant",
@@ -212,6 +212,11 @@ export async function createTestTenant(
       onboardingStatus: "COMPLETED",
     },
   });
+  // Under the global subscription policy test tenants represent paying
+  // businesses; tests that exercise unpaid behaviour create their own blocked
+  // tenants directly and assert the redirect.
+  await seedActiveSubscription(tenant.id);
+  return tenant;
 }
 
 /**
@@ -237,6 +242,16 @@ export async function createTestAdmin(options: {
       ? null
       : await createTestTenant({ momo: options.momo, susu: options.susu });
   const tenantId = options.tenantId ?? tenant!.id;
+  // A caller-supplied tenant was created outside this helper: it still needs
+  // a confirmed package, otherwise every gated action redirects to Billing.
+  // Idempotent — the caller may already have seeded one via createTestTenant.
+  if (options.tenantId != null) {
+    const existing = await prisma.zeliSubscription.findFirst({
+      where: { tenantId: options.tenantId, status: "active" },
+      select: { id: true },
+    });
+    if (!existing) await seedActiveSubscription(options.tenantId);
+  }
   const user = await prisma.user.create({
     data: {
       email: `test-admin-${randomBytes(8).toString("hex")}@bikprestige.com`,
@@ -470,4 +485,48 @@ export async function calculateCycleBalance(cycleId: string) {
   const commissions = Number(totalCommissions._sum.amount || 0);
 
   return { gross, withdrawn, commissions, balance: gross - withdrawn - commissions };
+}
+
+/**
+ * Give a tenant a confirmed, far-from-expiring package.
+ *
+ * Under the global subscription policy an ordinary tenant without a
+ * confirmed active package is redirected to Billing & Plan. Most tests are
+ * not about billing: their tenants represent paying businesses, so fixtures
+ * call this once per tenant. Tests that specifically exercise unpaid
+ * behaviour create no package and assert the redirect instead.
+ */
+export async function seedActiveSubscription(
+  tenantId: string,
+  options: { months?: number } = {}
+): Promise<void> {
+  const months = options.months ?? 6;
+  const plan = await prisma.zeliPlan.upsert({
+    where: { code: "test-growth" },
+    update: {},
+    create: {
+      code: "test-growth",
+      name: "Test Growth",
+      billingInterval: "month",
+      price: 150,
+      currency: "GHS",
+      status: "active",
+      isPublic: true,
+    },
+  });
+  await prisma.zeliSubscription.create({
+    data: {
+      tenantId,
+      planId: plan.id,
+      status: "active",
+      provider: "paystack",
+      providerReference: `TEST-SUB-${Math.random().toString(36).slice(2, 12)}`,
+      amount: 150,
+      currency: "GHS",
+      billingTerm: "monthly",
+      standardAmount: 150,
+      periodStart: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+      periodEnd: new Date(Date.now() + months * 30 * 24 * 60 * 60 * 1000),
+    },
+  });
 }

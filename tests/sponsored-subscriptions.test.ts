@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prisma, cleanDatabase } from "./setup";
+import { prisma, cleanDatabase, seedActiveSubscription } from "./setup";
 
 const { ctxHolder } = vi.hoisted(() => ({
   ctxHolder: { current: null as null | Record<string, unknown> },
@@ -26,6 +26,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/tenant", () => ({
   requireTenantAdmin: async () => ctxHolder.current,
+  requireTenantAdminWithSubscription: async () => ctxHolder.current,
   requireTenantAdminSusu: async () => ctxHolder.current,
   requireTenantCustomer: async () => ctxHolder.current,
   getTenantContext: async () => ctxHolder.current,
@@ -78,6 +79,7 @@ beforeEach(async () => {
       susuEnabled: true,
     },
   });
+  await seedActiveSubscription(tenant.id);
   tenantId = tenant.id;
   const covered = await prisma.businessTenant.create({
     data: {
@@ -87,6 +89,7 @@ beforeEach(async () => {
       susuEnabled: true,
     },
   });
+  await seedActiveSubscription(covered.id);
   coveredTenantId = covered.id;
   const admin = await prisma.user.create({
     data: {
@@ -414,6 +417,7 @@ describe("coverage", () => {
     const other = await prisma.businessTenant.create({
       data: { code: "SP-UNCOVERED", name: "Uncovered", status: "ACTIVE", susuEnabled: true },
     });
+  await seedActiveSubscription(other.id);
     const cover = await getSubscriptionSponsorshipCoverage(other.id);
     expect(cover.covered).toBe(false);
     expect(cover.endsAt).toBeNull();
@@ -509,6 +513,7 @@ describe("isolation", () => {
     const otherTenant = await prisma.businessTenant.create({
       data: { code: "SP-OTHER", name: "Other", status: "ACTIVE", susuEnabled: true },
     });
+  await seedActiveSubscription(otherTenant.id);
     const otherAdmin = await prisma.user.create({
       data: {
         tenantId: otherTenant.id,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
-import { prisma, cleanDatabase, createTestAdmin, createTestTenant } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, createTestTenant, seedActiveSubscription } from "./setup";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -123,6 +123,7 @@ describe("association foundation", () => {
     const created = await createAssociationMember(memberInput());
     const memberId = (created.data as { memberId: string }).memberId;
 
+    const subscriptionsBefore = await prisma.zeliSubscription.count({ where: { tenantId: tenant.id } });
     const sponsorship = await createAssociationSponsorship({
       memberId,
       sponsorName: "MoMAG Support Fund",
@@ -147,7 +148,9 @@ describe("association foundation", () => {
 
     expect(await prisma.momoTransaction.count({ where: { tenantId: tenant.id } })).toBe(0);
     expect(await prisma.contribution.count({ where: { tenantId: tenant.id } })).toBe(0);
-    expect(await prisma.zeliSubscription.count({ where: { tenantId: tenant.id } })).toBe(0);
+    // The fixture tenant carries its own test package; the sponsorship must
+    // not add, change or pay for any MaaCash subscription.
+    expect(await prisma.zeliSubscription.count({ where: { tenantId: tenant.id } })).toBe(subscriptionsBefore);
 
     const audit = await prisma.auditLog.findFirstOrThrow({
       where: { tenantId: tenant.id, action: "association.sponsorship_recorded" },

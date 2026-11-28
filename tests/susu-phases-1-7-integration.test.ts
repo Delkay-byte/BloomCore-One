@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "crypto";
 import { SignJWT } from "jose";
 import { createSessionRecord } from "@/lib/security/session-store";
-import { prisma, cleanDatabase, createTestTenant } from "./setup";
+import { prisma, cleanDatabase, createTestTenant, seedActiveSubscription } from "./setup";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),

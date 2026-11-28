@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { SignJWT } from "jose";
-import { prisma, cleanDatabase, createTestAdmin, createTestTenant } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, createTestTenant, seedActiveSubscription } from "./setup";
 import {
   ALERT_BUDGET_PER_RUN,
   MAX_SUPPRESSION_DAYS,
