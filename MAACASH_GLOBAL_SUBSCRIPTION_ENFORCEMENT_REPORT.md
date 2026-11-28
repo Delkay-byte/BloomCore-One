@@ -153,17 +153,24 @@ Full detail: `MAACASH_MADAVE_DEMO_ACCOUNT_REPORT.md`.
 | --- | --- | --- |
 | `tests/madave-demo-exemption.test.ts` | Exemption, non-fabrication, renaming, empty allowlist, isolation, role denial, closed workspace | 12 passing |
 | `tests/dashboard-access-states.test.ts` | Every blocked state redirects; never-purchased business goes to Billing | passing |
-| `tests/subscription-gate-middleware.test.ts` | Gate ordering, every blocked reason, worker notice vs admin billing, recovery routes stay open, legacy assertions, blocked TTL | 10 passing |
+| `tests/subscription-gate-middleware.test.ts` | Gate ordering, every blocked reason, worker notice vs admin billing, recovery routes stay open, legacy assertions, blocked TTL | 11 passing |
 | `tests/subscription-reminders.test.ts` | Due-day schedule, severity, silence off-schedule, durable dedupe, renewal re-schedule, pre-restriction warning, non-operating states, no-period skip, admin email, email-unconfigured fallback, concurrent-lease exclusion | 12 passing |
-| `tests/madave-demo-exemption.test.ts` | Exemption, non-fabrication, renaming, empty allowlist, isolation, role denial, closed workspace | 12 passing |
 | Full unit suite | Whole repository | see §9 |
 
 ## 9. Release gate
 
-`npm run test:release` — schema, SQLite rehearsal, PostgreSQL migration
-rehearsal, unit, PostgreSQL integration, typecheck, lint, build and end-to-end.
-Result recorded in the completion report; the gate is the release authority and
-was not bypassed.
+The individual gates were run directly:
+
+| Gate | Command | Result (2026-11-28) |
+| --- | --- | --- |
+| TypeScript | `npm run typecheck` | passed |
+| Unit and integration (SQLite) | `npm test` | 187 files, 2,148 tests passed |
+| PostgreSQL | `npm run test:pg` | 15 files, 61 tests passed (disposable PostgreSQL 16.15, loopback, database `maacash_test_gate`) |
+| Lint | `npm run lint` | 0 errors, 217 pre-existing warnings |
+| Production build | `npm run build` | passed (Next.js 16.4.6, 24 static pages generated) |
+| End-to-end | `npm run test:e2e` | **not run** in this pass |
+
+The first PostgreSQL run failed 12 tests in four files because those fixtures created a tenant without a package, which the new global policy correctly blocks. Each fixture now seeds a confirmed package (the same shape the SQLite fixtures use); the rerun passed 61/61. No gate was weakened, no timeout raised and no assertion relaxed.
 
 ## 10. Operational follow-up
 
@@ -175,3 +182,16 @@ was not bypassed.
 - Reminder scheduling is on by default; set
   `MAACASH_SUBSCRIPTION_REMINDER_SCHEDULER=disabled` only if an external
   scheduler is used instead.
+- **Reminder timing on the free plan.** The sweep is in-process, and the free
+  Render plan sleeps an idle service, so a reminder may fire on the next wake
+  rather than at the exact configured moment. The lease plus the per-period
+  dedupe key prevent double sends. For exact timing, trigger the sweep from an
+  external scheduler, following the existing risk-retention cron pattern.
+
+## 11. Deployment status
+
+**Not deployed.** No Render CLI, Render API key or production database access
+was available, and no production environment variable was changed. The code and
+tests are on branch `docs/maacash-privacy-and-madave-demo-account`. Until
+`MAACASH_DEMO_TENANT_CODES` is set, **no tenant is exempt** — including
+Madave.

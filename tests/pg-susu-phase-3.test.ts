@@ -104,6 +104,39 @@ async function fixture() {
       onboardingStatus: "COMPLETED",
     },
   });
+  // Global subscription enforcement blocks any tenant without a live package,
+  // so this fixture must represent a paying business.
+  const plan = await prisma.zeliPlan.upsert({
+    where: { code: "test-growth" },
+    update: {},
+    create: {
+      code: "test-growth",
+      name: "Test Growth",
+      billingInterval: "month",
+      price: 150,
+      currency: "GHS",
+      status: "active",
+      isPublic: true,
+    },
+  });
+  await prisma.zeliSubscription.create({
+    data: {
+      tenantId: tenant.id,
+      planId: plan.id,
+      status: "active",
+      provider: "paystack",
+      providerReference: `TEST-SUB-p3-${tenant.id}-${Date.now()}`,
+      amount: 150,
+      currency: "GHS",
+      billingTerm: "monthly",
+      standardAmount: 150,
+      periodStart: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+      periodEnd: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
+      paidAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+      periodGranted: true,
+    },
+  });
+
   const branch = await prisma.location.create({
     data: { tenantId: tenant.id, name: "Accra", code: `PGACC-${seq}`, status: "active" },
   });

@@ -174,3 +174,55 @@ is the billing redirect itself; nothing locks or destroys data.
    existing email provider.
 5. Configurable grace/lock policy where none exists today, documented rather
    than silently imposed.
+
+---
+
+## 9. Implementation outcome (recorded after the fixes)
+
+The chosen boundary was stronger than the layout gate proposed above: a
+**global gate in `src/middleware.ts`**, evaluated before the route tree for
+every authenticated surface, using the subscription state that the server
+resolves when it mints the tab assertion (`src/app/api/auth/tab/assertion/route.ts`).
+A blocked tenant never receives the page shell, so Issue A cannot recur through
+a new client page that forgets to call an action.
+
+| Issue | What changed | Evidence |
+|---|---|---|
+| A — delayed redirect | Global middleware gate; blocked states redirect to Billing & Plan (`/admin/billing?payment=required&state=…`) for administrators, or the payment-required notice for workers and collectors, before any page shell is served. Blocked assertions carry a 15-second lifetime so a confirmed payment takes effect on the next navigation. | `tests/subscription-gate-middleware.test.ts` (11 tests) |
+| B — unpaid administrator enters dashboard | The no-rows grandfather branch was removed: an ordinary tenant with no subscription is `pending_payment` and blocked exactly like a new one. The ten previously ungated action modules now call `requireTenantAdminWithSubscription` or `enforcePaidOperations`; only `zeli-billing.actions` stays on authentication alone, by design, because it is a billing surface. | `tests/madave-demo-exemption.test.ts` test 7 (empty allowlist exempts nobody); `tests/dashboard-access-states.test.ts` (12 tests); `git grep` shows subscription guards in all ten modules |
+| C — payment confirmation | No change to the activation path: it already required server-verified Paystack state, and a browser return grants nothing. `pending_payment` remains blocking until verification. | Existing payment verification and webhook idempotency tests |
+| D — expiry and pre-lock reminders | `src/lib/billing/reminders.ts` with `SystemJobLease` (key `subscription_reminder_sweep`), per-period dedupe key `billing:<kind>:<subscriptionId>:<periodKey>`, configurable days (`MAACASH_SUBSCRIPTION_REMINDER_DAYS`, default `7,3,1,0`; `MAACASH_SUBSCRIPTION_PRELOCK_REMINDER_DAYS`, default `3`), email sent only when the row is first created, scheduler started from `src/instrumentation-node.ts` and disableable with `MAACASH_SUBSCRIPTION_REMINDER_SCHEDULER=disabled`. | `tests/subscription-reminders.test.ts` (12 tests) |
+
+**Gate exemptions** (deliberate, all billing/auth/legal): `/admin/billing`,
+`/admin/first-login`, `/admin/recovery`, `/select-workspace`,
+`/worker/first-login`, `/collector/first-login`, the sign-in routes and
+`/unauthorized`. Every other protected route is gated by default, so a new
+route is protected unless someone adds it to the list.
+
+**Reminder reliability caveat.** The scheduler runs in-process. On the free
+Render plan the service sleeps when idle, so a sweep is not guaranteed at the
+exact configured time; it runs on the next wake. The durable lease and the
+per-period dedupe key ensure it cannot double-send. If exact-time reminders
+matter, drive the sweep from an external scheduler (the pattern already exists
+for risk retention: `/api/internal/risk-intelligence/retention` plus
+`scripts/run-risk-retention-cron.mjs`). No external trigger was added here,
+because that needs a new deployment token and an owner decision.
+
+**Residual, recorded honestly:**
+
+- `zeli-billing.actions` remains authentication-only. It is a billing surface
+  and cannot open operational data, because Zeli eligibility itself requires an
+  active or grace subscription; a direct call can start a Zeli trial but cannot
+  make the tenant operable.
+- API routes are not subscription-gated by the middleware (they are not part of
+  a workspace path). The tenant-data APIs verify tenant and subject ownership
+  themselves, and mutations go through server actions that do gate.
+- Production reproduction was not possible (no unpaid production tenant
+  credentials), and the change is not deployed.
+
+**Gate results (2026-11-28):** typecheck passed; lint 0 errors (217
+pre-existing warnings); SQLite suite 187 files / 2,148 tests passed;
+PostgreSQL suite 15 files / 61 tests passed; build passed. Four PostgreSQL
+fixtures initially failed because they created a tenant without a package — the
+new policy working as intended — and were corrected to seed a confirmed
+package.

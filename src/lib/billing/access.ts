@@ -78,10 +78,11 @@ function result(
 /**
  * Resolve the current package state for one authenticated tenant.
  *
- * Legacy businesses with no subscription rows at all remain grandfathered:
- * they keep operating without a package, as they did before billing existed.
- * A newly provisioned business is different — its tenant status is
- * PENDING_PAYMENT, and it must choose and pay for a package first.
+ * Every ordinary business must hold a confirmed package. There is no
+ * grandfathering: a business with no subscription rows is treated exactly like
+ * a newly provisioned PENDING_PAYMENT business and is sent to Billing & Plan.
+ * Only an owner-designated demonstration tenant is exempt, and that exemption
+ * is matched on the immutable canonical tenant code, never on a display name.
  */
 export async function resolveSubscriptionAccess(
   tenantId: string,
@@ -216,7 +217,8 @@ export async function resolveSubscriptionAccess(
   }
 
   // An active business with historical rows but no currently usable package
-  // has an ended package. A business with no rows at all is grandfathered.
+  // has an ended package. A business with no rows at all falls through to the
+  // same blocked "choose a package" outcome below.
   if (subscriptions.length > 0) {
     return result("expired", {
       operable: false,

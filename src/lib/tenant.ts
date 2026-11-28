@@ -336,9 +336,10 @@ export async function requireTenantContext(
  * Paid-operations gate.
  *
  * A package that is pending, expired, failed, cancelled, refunded or suspended
- * must block money operations; an active or grace-period package must not. A
- * legacy tenant with no subscription rows at all is grandfathered, while a
- * newly provisioned business in PENDING_PAYMENT with no package is not.
+ * must block money operations; an active or grace-period package, or an
+ * owner-designated demonstration exemption, permits them. There is no
+ * grandfathering: a business with no subscription rows is blocked exactly like
+ * a newly provisioned business in PENDING_PAYMENT.
  *
  * The redirect carries the safe state so Billing & Plan can explain what is
  * wrong instead of presenting the restriction as a lost session.

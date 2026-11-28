@@ -53,10 +53,12 @@ MaaCash never creates an account from a public form. The path from interest to a
 | 8. Lifecycle | Server (`runBillingLifecycle`) | Reminder stages, grace period, then suspension; a verified payment reactivates. Package changes are scheduled for the next renewal with no proration. | Suspension never deletes records and never blocks a verified payment. |
 
 While a tenant is in `pending_payment`, paid operations are blocked and redirected to
-`/admin/billing?payment=required`; existing records stay intact. A tenant with no subscription
-record at all is grandfathered (no enforced catalogue limits) so that introducing the catalogue
-never locks an existing business out. `suspended` blocks new paid operations until payment is
-verified.
+`/admin/billing?payment=required`; existing records stay intact. Since the global subscription
+policy landed there is **no grandfathering of access**: a tenant with no subscription record at
+all is blocked exactly like a `pending_payment` tenant, and catalogue limits are not applied to
+it only because it cannot reach the create paths. Only an owner-designated demonstration tenant
+(`MAACASH_DEMO_TENANT_CODES`, matched on the immutable tenant code) is exempt. `suspended`
+blocks new paid operations until payment is verified.
 
 ## Implemented in the commercial release
 
