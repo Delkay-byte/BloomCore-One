@@ -98,4 +98,64 @@ describe("controlled legal instruments", () => {
     expect(() => assertNoUnresolvedText("Tax " + BLOOMCORE_TIN)).toThrow();
     expect(() => assertNoUnresolvedText("BloomCore Technologies Limited")).toThrow();
   });
+
+  it("keeps secret names, internal fields and cryptographic detail off the public addendum", () => {
+    const addendum = renderPublicPrivacyAddendum(configuredProfile, {
+      providers: "Example Hosting",
+      regions: "United States",
+      configured: true,
+    });
+    const forbidden = [
+      "RISK_INTELLIGENCE_SALT",
+      "secret manager",
+      "subjectKey",
+      "internalNote",
+      "sourceId",
+      "digest",
+      "hash",
+      "HMAC",
+      "pseudonymisation key",
+      "salt",
+    ];
+    const lower = addendum.toLowerCase();
+    for (const term of forbidden) {
+      expect(lower, "public addendum must not expose " + term).not.toContain(
+        term.toLowerCase()
+      );
+    }
+  });
+
+  it("keeps every shared-risk safeguard and the corrected citations in plain language", () => {
+    const addendum = renderPublicPrivacyAddendum(configuredProfile, {
+      providers: "Example Hosting",
+      regions: "United States",
+      configured: true,
+    });
+    for (const expected of [
+      "20 active",
+      "3 independent",
+      "2 independent",
+      "only queries the register never counts",
+      "180 days",
+      "90 days",
+      "24 months",
+      "human review",
+      "fair opportunity to respond",
+      "not proof of theft",
+      "must not be the only basis",
+      "Act 843 s. 31",
+      "s. 35",
+      "s. 33",
+      "s. 44",
+      "s. 39",
+      "service targets, not statutory deadlines",
+    ]) {
+      expect(addendum, "public addendum must still state " + expected).toContain(
+        expected
+      );
+    }
+    // s. 43 is compensation, not the Commission's complaints route.
+    expect(addendum).not.toContain("(s. 43)");
+    expect(addendum).not.toMatch(/NRCD 54 and Act 772 section 8/);
+  });
 });

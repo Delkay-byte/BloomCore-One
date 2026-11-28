@@ -143,20 +143,70 @@ export default async function PrivacyPage() {
                 how many Zeli requests a business has used in the current month.
               </li>
             </ul>
+          </div>
+
+          <div className="space-y-3 text-base leading-relaxed text-ink">
+            <h2 className="text-xl font-semibold text-ink-deep">
+              Why the information is used
+            </h2>
+            <ul className="space-y-2">
+              <li>
+                <strong className="font-semibold text-ink-deep">To run your business records</strong> —
+                daily accounts, contributions, withdrawals, remittances,
+                commissions and reconciliation cannot work without them.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">To keep accounts secure</strong> —
+                checking who signed in, requiring a second verification step,
+                locking out repeated wrong passwords, and recording what changed
+                so a mistake can be traced and corrected.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">To manage the service</strong> —
+                account setup, support, and telling you about security or
+                billing events that affect your business.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">To bill correctly</strong> —
+                knowing which package a business holds, when it ends and whether
+                a payment was confirmed.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">To answer with Zeli</strong> —
+                only where the assistant is switched on, and only the limited
+                summary described below.
+              </li>
+            </ul>
             <p>
-              <strong className="font-semibold text-ink-deep">Why:</strong> these
-              records are the product itself — a business cannot track its daily
-              accounts, pay its collectors, reconcile its floats or manage its
-              staff without them, and the activity records are what make every
-              change traceable and every mistake correctable.
+              We do not use business or customer information for advertising, we
+              do not sell it, and we do not use it to make automated decisions
+              about your staff or customers.
             </p>
-            <p>
-              <strong className="font-semibold text-ink-deep">Who can see them:</strong>{" "}
-              records entered for one business are visible only to that business —
-              each role sees only what its permissions allow, and one branch
-              cannot see another branch&rsquo;s records unless it is meant to — and
-              to the platform operators who administer the platform.
-            </p>
+          </div>
+
+          <div className="space-y-3 text-base leading-relaxed text-ink">
+            <h2 className="text-xl font-semibold text-ink-deep">
+              Who can access the information
+            </h2>
+            <ul className="space-y-2">
+              <li>
+                <strong className="font-semibold text-ink-deep">Your own business</strong> —
+                records entered for one business are visible only to that
+                business. Each role sees only what its permissions allow, and one
+                branch cannot see another branch&rsquo;s records unless it is meant
+                to.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">Platform operators</strong> —
+                the people who administer and support MaaCash, limited to what
+                their role requires, with their access logged.
+              </li>
+              <li>
+                <strong className="font-semibold text-ink-deep">Service providers</strong> —
+                the companies described under &ldquo;Services used to run the
+                platform&rdquo;, acting on our instructions.
+              </li>
+            </ul>
           </div>
 
           <div className="space-y-3 text-base leading-relaxed text-ink">
@@ -215,31 +265,32 @@ export default async function PrivacyPage() {
             <p>
               The platform&rsquo;s servers and database are located outside Ghana
               (with our cloud providers in the United States), and some of the
-              services above also process information outside Ghana. Safeguards
-              apply to that processing, and this cross-border arrangement will be
-              confirmed against the requirements of Ghana&rsquo;s Data Protection
-              Act, 2012 (Act 843) as the service scales.
+              services above also process information outside Ghana. Where that
+              happens we require those providers to protect the information under
+              written terms, and we keep the countries involved in our processing
+              records, as Ghana&rsquo;s Data Protection Act, 2012 (Act 843)
+              requires.
             </p>
           </div>
 
           <div className="space-y-3 text-base leading-relaxed text-ink">
             <h2 className="text-xl font-semibold text-ink-deep">Cookies, sessions and device storage</h2>
             <p>
-              The platform uses its own session cookies, limited to the site and
-              not readable by other sites. There is no advertising or analytics
-              cookie. Different roles — business administrator, worker, collector,
-              customer, and the separate platform administrator — use separate
-              session cookies, and one cannot be used in place of another.
+              Signing in does not rely on a cookie that stays in your browser.
+              Each tab is given a short-lived session token that is held in the
+              browser&rsquo;s working memory and sent only with that tab&rsquo;s own
+              requests. It is tied to one workspace — business administrator,
+              worker, collector or customer — so a session for one role cannot be
+              used as another. It is not written to disk, it expires on its own,
+              and it cannot be reused after the tab closes.
             </p>
             <p>
-              To keep signed-in sessions secure, the app also keeps a short-lived
-              security token in the browser&rsquo;s working memory while a tab is
-              open. It is not written to disk, it cannot be reused after the tab
-              closes, and it disappears on its own.
-            </p>
-            <p>
-              Sessions end automatically after inactivity and at fixed limits set
-              for the deployment. Signing out ends the session for that role.
+              Signing out revokes the session on the server, and sessions also end
+              after inactivity and at fixed limits set for the deployment. The
+              only cookies the platform may set are short-lived, security-related
+              ones used during the platform administrator sign-in handshake; they
+              are removed when that flow finishes. There is no advertising or
+              analytics cookie.
             </p>
           </div>
 
@@ -259,18 +310,20 @@ export default async function PrivacyPage() {
           <div className="space-y-3 text-base leading-relaxed text-ink">
             <h2 className="text-xl font-semibold text-ink-deep">Zeli, the built-in assistant</h2>
             <p>
-              Zeli answers questions about a business&rsquo;s own records. When the
-              AI assistant feature is switched on for a deployment, Zeli sends a
-              tightly limited summary — the numbers and figures needed to answer
-              the question — to an external AI provider so it can compose the
-              answer. It does not send conversations, names, customer records,
-              exact document contents, dates, identifiers or the text you type.
-              Zeli can read and explain; it cannot post, move, reverse or delete
-              money, and nothing it says changes a record on its own.
+              Zeli answers questions about a business&rsquo;s own records. Zeli is
+              switched on only where BloomCore has configured an external AI
+              provider for the deployment; where no provider is configured the
+              feature is unavailable and nothing is sent.
             </p>
             <p>
-              The feature can be switched off for a deployment, and access to it
-              is controlled by the business&rsquo;s own administrators.
+              Where it is switched on, Zeli sends a tightly limited summary — the
+              numbers and figures needed to answer the question — to that external
+              provider, which may process it outside Ghana, so that it can compose
+              the answer. It does not send conversations, names, customer records,
+              exact document contents, dates, identifiers or the text you type.
+              Zeli can read and explain; it cannot post, move, reverse or delete
+              money, and nothing it says changes a record on its own. Access is
+              controlled by the business&rsquo;s own administrators.
             </p>
           </div>
 
@@ -301,10 +354,11 @@ export default async function PrivacyPage() {
               every participating business.
             </p>
             <p>
-              The operative public addendum follows. It is rendered from the same
-              controlled source as the participation instruments, and it states
-              the joint responsibilities, the protections and the retention rules
-              that govern the programme.
+              The public addendum below is written in plain language and forms part
+              of this notice. The fuller contractual instruments that a
+              participating business signs are separate documents; the addendum
+              states the joint responsibilities, the protections and the retention
+              rules that govern the programme.
             </p>
             <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-surface p-4 font-sans text-sm leading-relaxed text-ink">
               {renderPublicPrivacyAddendum(config.legal, config.infrastructure)}
@@ -317,14 +371,21 @@ export default async function PrivacyPage() {
             </h2>
             <p>
               The business that owns operational records decides how long it needs
-              them, because retention requirements differ between businesses. As a
-              general rule, records are kept while a business subscribes and for
-              the period that Ghanaian law requires for financial and business
-              records after that. Platform records such as security events and
-              audit entries are kept for the period configured for the
-              deployment. When information is deleted at a business&rsquo;s request
-              or under its instructions, it is deleted for good; restriction
-              pending renewal never becomes deletion.
+              them, because retention requirements differ between businesses.
+              Financial and business records are generally kept for six years
+              after the end of the relationship, which matches the limitation
+              period for contract claims in Ghana under the Limitation Act, 1972
+              (NRCD 54); where another law requires a longer period, the longer
+              period applies.
+            </p>
+            <p>
+              Platform records such as security events and audit entries are kept
+              for the period configured for the deployment, and account and
+              billing records are kept while the account exists and for the period
+              above. An ended or restricted subscription never deletes business
+              records, customers or financial history. When information is deleted
+              at a business&rsquo;s request or under its instructions, it is deleted
+              for good; restriction pending renewal never becomes deletion.
             </p>
           </div>
 
@@ -341,14 +402,9 @@ export default async function PrivacyPage() {
               Requests about day-to-day business records should first be made to
               the business whose records they are — for example, a collector
               contacts their own employer, and an employer corrects the record in
-              MaaCash. Privacy questions for {COMPANY_NAME} itself can be sent to{" "}
-              <a
-                href={`mailto:${publicEmail}`}
-                className="font-medium text-brand-700 hover:text-brand-800"
-              >
-                {publicEmail}
-              </a>
-              .
+              MaaCash. Requests about the platform&rsquo;s own records, and any
+              question about this notice, can be sent using the contact details at
+              the end of this page.
             </p>
             <p>
               <strong className="font-semibold text-ink-deep">Our response targets:</strong>{" "}
@@ -362,14 +418,37 @@ export default async function PrivacyPage() {
           </div>
 
           <div className="space-y-3 text-base leading-relaxed text-ink">
+            <h2 className="text-xl font-semibold text-ink-deep">
+              Contact information and complaints
+            </h2>
+            <p>
+              For any privacy question or request, write to{" "}
+              <a
+                href={`mailto:${publicEmail}`}
+                className="font-medium text-brand-700 hover:text-brand-800"
+              >
+                {publicEmail}
+              </a>
+              . Tell us which business you are asking about and what you want us to
+              do. We will not ask you for a password or a one-time code.
+            </p>
+            <p>
+              If you are unhappy with how a request was handled, you may complain
+              to the Data Protection Commission of Ghana through its published
+              channels at any time. Complaining to the Commission does not stop you
+              from also raising the matter with the business concerned.
+            </p>
+          </div>
+
+          <div className="space-y-3 text-base leading-relaxed text-ink">
             <h2 className="text-xl font-semibold text-ink-deep">This website</h2>
             <p>
               The public pages do not contain analytics, tracking pixels or
               advertising code, and they do not set session cookies. The only
               form that stores anything is the account enquiry form described
               above. The public pages load their typeface from an external font
-              service, which means your browser contacts that service when you
-              view them.
+              service, so your browser contacts that service, which may be outside
+              Ghana, when you view them.
             </p>
           </div>
 
