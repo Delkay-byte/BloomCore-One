@@ -8,7 +8,7 @@
 import { randomBytes } from "crypto";
 import { SignJWT } from "jose";
 import { createSessionRecord } from "@/lib/security/session-store";
-import { prisma } from "./setup";
+import { prisma, seedActiveSubscription } from "./setup";
 import { money } from "@/lib/finance/remittance-settlement";
 import {
   openReconciliationSession,
@@ -72,6 +72,7 @@ export async function createTenantWithBranch(name = "Test Branch") {
       onboardingStatus: "COMPLETED",
     },
   });
+  await seedActiveSubscription(tenant.id);
   const branch = await prisma.location.create({
     data: {
       tenantId: tenant.id,

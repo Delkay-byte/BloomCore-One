@@ -262,7 +262,9 @@ describe("conversation policy with the live entitlement", () => {
     periodEnd?: Date | null;
     zeliIncluded?: boolean;
   } = {}) {
-    const tenant = await createTestTenant({ momo: true, susu: false });
+    // tenantWith supplies its own subscription row, so the fixture must not seed
+    // a package of its own — otherwise every case resolves the seeded plan.
+    const tenant = await createTestTenant({ momo: true, susu: false, subscription: false });
     const plan = await prisma.zeliPlan.upsert({
       where: { code: options.planCode ?? "business" },
       create: {
@@ -305,7 +307,8 @@ describe("conversation policy with the live entitlement", () => {
 
   it("is approved in code but still refuses a business with no package", async () => {
     expect(PRODUCTION_CONVERSATION_APPROVED).toBe(true);
-    const tenant = await createTestTenant({ momo: true, susu: false });
+    // The no-package case: this fixture must not carry a seeded package.
+    const tenant = await createTestTenant({ momo: true, susu: false, subscription: false });
     await prisma.zeliAiTenantAuthorization.create({
       data: { tenantId: tenant.id, enabled: true, reason: "Authorised, but not paying.", approvedAt: new Date() },
     });

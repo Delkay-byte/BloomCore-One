@@ -297,8 +297,12 @@ describe("mobile money charge initiation", () => {
     ).rejects.toThrow(/declined/i);
 
     // The intent stays payable so the same reference can be retried after the
-    // provider-declined charge; activation never happened.
-    const rows = await prisma.zeliSubscription.findMany();
+    // provider-declined charge; activation never happened. The count is
+    // scoped to the checkout's own row — the fixture tenant also carries its
+    // test package.
+    const rows = await prisma.zeliSubscription.findMany({
+      where: { tenantId: ctx.tenantId, status: "pending" },
+    });
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("pending");
     expect(rows[0].paidAt).toBeNull();
@@ -333,9 +337,14 @@ describe("local live-payment guard", () => {
     ).rejects.toThrow(/not enabled for this workspace/i);
 
     // The guard runs before the provider is contacted and before a payable
-    // intent is stored, so nothing can be charged by a later retry.
+    // intent is stored, so nothing can be charged by a later retry. Scoped to
+    // the checkout's own row: the fixture tenant also carries its test package.
     expect(calls).toHaveLength(0);
-    expect(await prisma.zeliSubscription.count()).toBe(0);
+    expect(
+      await prisma.zeliSubscription.count({
+        where: { tenantId: ctx.tenantId, status: "pending" },
+      })
+    ).toBe(0);
   });
 });
 

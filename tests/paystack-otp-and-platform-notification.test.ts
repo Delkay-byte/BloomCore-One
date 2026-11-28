@@ -273,7 +273,9 @@ describe("OTP submission", () => {
     expect(attempt.requiredAction).toBe("otp");
     expect(attempt.attempts).toBe(1);
     expect(calls.filter((call) => call.url.endsWith("/charge"))).toHaveLength(1);
-    expect(await prisma.zeliSubscription.count()).toBe(1);
+    // Scoped to the checkout's own row: the fixture tenant also carries its
+    // seeded test package, so an unscoped count is 2 by construction.
+    expect(await prisma.zeliSubscription.count({ where: { status: "pending" } })).toBe(1);
   });
 
   it("marks an uncertain submission unresolved and never invites a retry", async () => {
