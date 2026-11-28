@@ -228,7 +228,9 @@ function assertionPolicyCurrent(assertion) {
     const encoded = assertion.split(".")[1];
     if (!encoded) return false;
     const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
-    const payload = JSON.parse(atob(normalized));
+    const padded =
+      normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
     return Boolean(payload) && payload.pol === ASSERTION_POLICY;
   } catch {
     return false;
