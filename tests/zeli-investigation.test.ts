@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
-import { prisma, cleanDatabase, createTestAdmin, createTestTenant, seedActiveSubscription } from "./setup";
+import { prisma, cleanDatabase, createTestAdmin, createTestTenant } from "./setup";
 import {
   assertMinimised,
   canonical,
@@ -589,17 +589,19 @@ describe("generation over a real finding", () => {
     await prisma.aiInvestigationEntitlement.deleteMany({ where: { tenantId: f.tenant.id } });
     await prisma.zeliSubscription.deleteMany({ where: { tenantId: f.tenant.id } });
 
-    const result = await getInvestigationAi(finding.id);
-    expect(result.success).toBe(true);
-    expect(result.data!.evidence).toBeNull();
-    expect(result.data!.drafts).toHaveLength(0);
-    expect(result.data!.state.access.allowed).toBe(false);
-    expect(result.data!.state.access.reason).toBe("no_package");
-    expect(result.data!.state.access.guidance).toMatch(/package has not been purchased/i);
+    // Global subscription enforcement refuses the request at the paid-operations
+    // gate, before any evidence pack is assembled for the browser.
+    await expect(getInvestigationAi(finding.id)).rejects.toThrow(
+      /REDIRECT:\/admin\/billing\?payment=required&state=pending_payment/
+    );
+    await expect(generateInvestigationDraft(finding.id)).rejects.toThrow(
+      /REDIRECT:\/admin\/billing\?payment=required&state=pending_payment/
+    );
 
-    const generated = await generateInvestigationDraft(finding.id);
-    expect(generated.success).toBe(false);
-    expect(generated.error).toMatch(/package has not been purchased/i);
+    // Nothing was written for the refused request.
+    expect(
+      await prisma.anomalyInvestigationDraft.count({ where: { tenantId: f.tenant.id } })
+    ).toBe(0);
   });
 
   it("refuses another business's finding and its evidence", async () => {

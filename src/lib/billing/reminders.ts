@@ -28,7 +28,6 @@ import { db } from "@/lib/db";
 import { acquireJobLease, releaseJobLease } from "@/lib/security/job-lease";
 import { createNotification } from "@/lib/notifications/notifications";
 import { sendTransactionalEmail, emailConfigStatus } from "@/lib/email/resend";
-import { billingHref } from "@/lib/billing/access";
 
 export const REMINDER_LEASE_KEY = "subscription_reminder_sweep";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -81,7 +80,7 @@ async function dispatchReminder(input: {
   severity: "critical" | "attention" | "info";
   title: string;
   body: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const dedupeKey = `billing:${input.kind}:${input.subscriptionId}:${periodKey(input.periodEnd)}`;
   const created = await createNotification({
     tenantId: input.tenantId,
@@ -89,15 +88,16 @@ async function dispatchReminder(input: {
     severity: input.severity,
     title: input.title,
     body: input.body,
-    href: billingHref("active"),
+    href: "/admin/billing",
     dedupeKey,
   });
   // created === null means this exact reminder already exists: the in-app
   // channel is the guaranteed record, so the email is only attempted for a
-  // genuinely new dispatch.
-  if (!created) return;
+  // genuinely new dispatch. Reporting the suppression keeps the sweep's count
+  // equal to the reminders a caller could actually observe.
+  if (!created) return false;
 
-  if (!emailConfigStatus().configured) return;
+  if (!emailConfigStatus().configured) return true;
   try {
     const admins = await db.user.findMany({
       where: { tenantId: input.tenantId, role: "admin", status: "active" },
@@ -122,6 +122,7 @@ async function dispatchReminder(input: {
   } catch {
     // Never let an email problem break the sweep or duplicate a reminder.
   }
+  return true;
 }
 
 /** Run one sweep. Returns the number of reminders newly dispatched. */
@@ -161,7 +162,7 @@ export async function runSubscriptionReminderSweep(now = new Date()): Promise<nu
               : days === 1
                 ? "tomorrow"
                 : `in ${days} days`;
-          await dispatchReminder({
+          const created = await dispatchReminder({
             tenantId: row.tenantId,
             subscriptionId: row.id,
             kind: `expiry_${days}d`,
@@ -170,7 +171,7 @@ export async function runSubscriptionReminderSweep(now = new Date()): Promise<nu
             title: days === 0 ? "Your package expires today" : `Your package expires ${when}`,
             body: `Your ${planName}package period ends ${when} (${row.periodEnd.toISOString().slice(0, 10)}). Renew it in Billing & Plan to keep money operations available. Your records remain safe either way.`,
           });
-          dispatched += 1;
+          if (created) dispatched += 1;
         }
       }
 
@@ -185,19 +186,19 @@ export async function runSubscriptionReminderSweep(now = new Date()): Promise<nu
       if (graceEnd && row.periodEnd.getTime() <= now.getTime()) {
         const daysToRestriction = Math.ceil((graceEnd.getTime() - now.getTime()) / DAY_MS);
         if (daysToRestriction >= 0 && daysToRestriction <= preLock) {
-          await dispatchReminder({
+          const created = await dispatchReminder({
             tenantId: row.tenantId,
             subscriptionId: row.id,
             kind: "pre_restriction",
             periodEnd: row.periodEnd,
-            severity: daysToRestriction === 0 ? "critical" : "critical",
+            severity: "critical",
             title:
               daysToRestriction === 0
                 ? "Access becomes restricted today"
                 : `Access becomes restricted ${daysToRestriction === 1 ? "tomorrow" : `in ${daysToRestriction} days`}`,
             body: `Your package period has ended and the renewal grace window closes ${graceEnd.toISOString().slice(0, 10)}. After that, money operations pause until a package is renewed in Billing & Plan (${cedi(row.amount == null ? null : Number(row.amount))}). Nothing is deleted: your records, customers and history stay exactly as they are.`,
           });
-          dispatched += 1;
+          if (created) dispatched += 1;
         }
       }
     }

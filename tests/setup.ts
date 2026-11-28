@@ -163,6 +163,9 @@ export async function cleanDatabase() {
     prisma.zeliUsagePeriod.deleteMany(),
     prisma.platformEmailOutbox.deleteMany(),
     prisma.tenantNotification.deleteMany(),
+    // Job leases are process-wide, not tenant-owned: a leftover lease from an
+    // earlier test would make the next sweep a silent no-op.
+    prisma.systemJobLease.deleteMany(),
     prisma.accountEnquiry.deleteMany(),
     prisma.user.deleteMany(),
     prisma.location.deleteMany(),
@@ -240,6 +243,8 @@ export async function createTestAdmin(options: {
   momo?: boolean;
   susu?: boolean;
   tenantId?: string;
+  /** Default true. Set false for no-package tenants (trials, billing flows). */
+  subscription?: boolean;
 } = {}) {
   const bcrypt = await import("bcryptjs");
   const passwordHash = await bcrypt.hash("Test1234!", 4);

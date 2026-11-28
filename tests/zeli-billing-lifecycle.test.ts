@@ -113,8 +113,11 @@ async function pendingCheckout(input?: {
   failureReason?: string | null;
   createdAt?: Date;
 }) {
-  const tenant = await createTestTenant();
-  const admin = await createTestAdmin({ tenantId: tenant.id });
+  // This suite builds its own subscription rows (current + renewal), so the
+  // fixture must not seed a package: the webhook would otherwise resolve the
+  // seeded row as the tenant's current period.
+  const tenant = await createTestTenant({ subscription: false });
+  const admin = await createTestAdmin({ tenantId: tenant.id, subscription: false });
   const plan = await seedPlan();
   const subscription = await prisma.zeliSubscription.create({
     data: {

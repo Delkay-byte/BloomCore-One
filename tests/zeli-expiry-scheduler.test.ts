@@ -58,6 +58,8 @@ describe("Zeli expiry scheduler wiring", () => {
       restore("VITEST", prevVitest);
       restore("ZELI_EXPIRY_SCHEDULER", prevScheduler);
       restore("ZELI_EXPIRY_INTERVAL_MS", prevInterval);
+      restore("MAACASH_SUBSCRIPTION_REMINDER_SCHEDULER", prevReminderScheduler);
+      restore("MAACASH_SUBSCRIPTION_REMINDER_INTERVAL_MS", prevReminderInterval);
     });
 
     it("runs one catch-up sweep and schedules repeats only once", async () => {
