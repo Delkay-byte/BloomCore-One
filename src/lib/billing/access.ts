@@ -21,6 +21,7 @@ export type SubscriptionAccessReason =
   | "past_due"
   | "suspended"
   | "none"
+  | "demo_exempt"
   | "tenant_unavailable";
 
 export interface SubscriptionAccess {
@@ -89,7 +90,7 @@ export async function resolveSubscriptionAccess(
   const [tenant, subscriptions] = await Promise.all([
     db.businessTenant.findUnique({
       where: { id: tenantId },
-      select: { status: true },
+      select: { status: true, code: true },
     }),
     db.zeliSubscription.findMany({
       where: { tenantId },
@@ -109,6 +110,21 @@ export async function resolveSubscriptionAccess(
       headline: "Business workspace unavailable",
       detail:
         "This business workspace is not open for operations. Contact your platform administrator.",
+    });
+  }
+
+  // Owner-designated demonstration tenants (matched by canonical tenant code,
+  // from deployment configuration — never from anything a browser sends) are
+  // permanently exempt from subscription requirements for demonstrations and
+  // authorised testing. The exemption grants nothing else: authentication,
+  // MFA, roles, branch isolation and every financial control still apply.
+  if (isDemoTenantCode(tenant.code)) {
+    return result("demo_exempt", {
+      operable: true,
+      billingRequired: false,
+      headline: "Demonstration workspace",
+      detail:
+        "This business is an owner-designated demonstration workspace: subscription-gated features are available without a package. Records and access rules are unchanged.",
     });
   }
 
@@ -219,13 +235,37 @@ export async function resolveSubscriptionAccess(
     });
   }
 
-  return result("none", {
-    operable: true,
-    billingRequired: false,
-    headline: "No package required",
+  // An ordinary business that has never purchased a package follows the
+  // global subscription policy: operations stay blocked until a package is
+  // confirmed, and Billing & Plan explains exactly that.
+  return result("pending_payment", {
+    operable: false,
+    headline: "Choose a package",
     detail:
-      "This business predates package billing and continues to operate without a package record.",
+      "Your business has no package yet. Open Billing & Plan to choose one; your records remain safe.",
   });
+}
+
+/**
+ * Canonical demonstration-tenant allowlist.
+ *
+ * The list is deployment configuration: a comma-separated set of canonical
+ * tenant codes in `MAACASH_DEMO_TENANT_CODES`. It is read on every call so a
+ * configuration change takes effect without a restart. A tenant cannot join
+ * it by renaming itself: the match is on the immutable tenant code assigned
+ * when the business was provisioned, resolved server-side from the
+ * authenticated session's tenant.
+ */
+export function isDemoTenantCode(code: string | null | undefined): boolean {
+  const raw = (process.env.MAACASH_DEMO_TENANT_CODES ?? "").trim();
+  if (!raw) return false;
+  const wanted = code?.trim().toUpperCase();
+  if (!wanted) return false;
+  return raw
+    .split(",")
+    .map((entry) => entry.trim().toUpperCase())
+    .filter(Boolean)
+    .includes(wanted);
 }
 
 /** Build the safe Billing & Plan destination for a blocked state. */

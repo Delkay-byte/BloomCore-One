@@ -53,6 +53,40 @@ async function main() {
     },
   });
 
+  // Under the global subscription policy every seeded tenant represents a
+  // paying business: each gets a confirmed, far-from-expiring package so the
+  // authenticated suites exercise the product, not the billing gate. Tests
+  // that specifically exercise unpaid behaviour create their own blocked
+  // tenants and assert the redirect to Billing & Plan.
+  const plan = await prisma.zeliPlan.create({
+    data: {
+      code: "e2e-growth",
+      name: "E2E Growth",
+      billingInterval: "month",
+      price: 150,
+      currency: "GHS",
+      status: "active",
+      isPublic: true,
+    },
+  });
+  for (const tenant of [tenantA, tenantB, tenantC]) {
+    await prisma.zeliSubscription.create({
+      data: {
+        tenantId: tenant.id,
+        planId: plan.id,
+        status: "active",
+        provider: "paystack",
+        providerReference: `E2E-SUB-${tenant.code}`,
+        amount: 150,
+        currency: "GHS",
+        billingTerm: "monthly",
+        standardAmount: 150,
+        periodStart: new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000),
+        periodEnd: new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000),
+      },
+    });
+  }
+
   const adminA = await prisma.user.create({
     data: {
       id: "e2e-user-a",

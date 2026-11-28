@@ -84,12 +84,18 @@ function runBootPreflight(): void {
   assertTurnstileConfigurationForProduction();
 }
 let timer: NodeJS.Timeout | null = null;
+let reminderTimer: NodeJS.Timeout | null = null;
 let lastRetentionAt = 0;
 let lastBillingAt = 0;
 
 function sweepInterval(): number {
   const configured = Number(process.env.ZELI_EXPIRY_INTERVAL_MS ?? "");
   return Number.isFinite(configured) && configured >= 60_000 ? configured : SWEEP_INTERVAL_MS;
+}
+
+function subscriptionReminderInterval(): number {
+  const configured = Number(process.env.MAACASH_SUBSCRIPTION_REMINDER_INTERVAL_MS ?? "");
+  return Number.isFinite(configured) && configured >= 60_000 ? configured : 10 * 60 * 1000;
 }
 
 /**
@@ -207,6 +213,33 @@ export function startBackgroundSweeps(): void {
 
   timer = setInterval(() => {
     void runSweep();
+    void runSubscriptionReminders();
   }, sweepInterval());
   timer.unref();
+
+  // Subscription reminders need their own cadence: they run more often than
+  // the retention sweep so an approaching expiry is never missed, and the
+  // cross-process lease plus per-period dedupe keys make overlapping
+  // instances harmless.
+  if (process.env.MAACASH_SUBSCRIPTION_REMINDER_SCHEDULER === "disabled") return;
+  void runSubscriptionReminders();
+  reminderTimer = setInterval(() => {
+    void runSubscriptionReminders();
+  }, subscriptionReminderInterval());
+  reminderTimer.unref();
+}
+
+/**
+ * Subscription expiry and pre-restriction reminders. Failures are logged by
+ * name only: a failed sweep retries on the next tick and the lease plus
+ * per-period dedupe keys keep reminders from ever duplicating.
+ */
+async function runSubscriptionReminders(): Promise<void> {
+  try {
+    const { runSubscriptionReminderSweep } = await import("./lib/billing/reminders");
+    await runSubscriptionReminderSweep();
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "UnknownError";
+    console.error("[subscription-reminders] sweep failed", name);
+  }
 }

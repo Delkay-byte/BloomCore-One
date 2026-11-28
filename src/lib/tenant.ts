@@ -361,6 +361,19 @@ export async function requireTenantAdmin(): Promise<TenantContext> {
   return ctx;
 }
 
+/**
+ * Require a tenant ADMINISTRATOR whose subscription (or owner-designated
+ * demonstration exemption) permits money operations. Used by the operational
+ * surfaces that previously authenticated without a subscription check. Billing
+ * & Plan, sign-in and account-security routes deliberately do not use this
+ * gate: an unpaid administrator must still be able to purchase a package.
+ */
+export async function requireTenantAdminWithSubscription(): Promise<TenantContext> {
+  const ctx = await requireTenantAdmin();
+  await enforcePaidOperations(ctx.tenantId);
+  return ctx;
+}
+
 /** Require a tenant admin WITH the MoMo module entitled. */
 export async function requireTenantAdminMomo(): Promise<TenantContext> {
   const ctx = await requireTenantContext("admin", "momo");

@@ -2,7 +2,7 @@
 
 import { randomBytes } from "crypto";
 import { db } from "@/lib/db";
-import { requireTenantAdmin } from "@/lib/tenant";
+import { requireTenantAdminWithSubscription } from "@/lib/tenant";
 import { createAuditLogTx } from "@/lib/audit";
 import {
   attendanceSchema,
@@ -98,7 +98,7 @@ async function associationIdsFor(tenantId: string): Promise<string[]> {
  * already had, which is why they are not blocked here.
  */
 export async function getTrainingOverview(): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const associationIds = await associationIdsFor(ctx.tenantId);
 
   const [courses, enrolments, certificates, roles] = await Promise.all([
@@ -243,7 +243,7 @@ export async function createTrainingCourse(input: {
   validityMonths: number;
   retentionYears: number;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = trainingCourseSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -301,7 +301,7 @@ export async function publishTrainingCourse(input: {
   courseId: string;
   publish: boolean;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const course = await db.trainingCourse.findFirst({
     where: { id: input.courseId, tenantId: ctx.tenantId },
     include: { modules: { select: { id: true } } },
@@ -334,7 +334,7 @@ export async function addTrainingModule(input: {
   content?: string;
   resourceUrl?: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = trainingModuleSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -377,7 +377,7 @@ export async function scheduleTrainingSession(input: {
   location?: string;
   trainerName?: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = trainingSessionSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -426,7 +426,7 @@ export async function scheduleTrainingSession(input: {
 export async function markTrainingSessionHeld(input: {
   sessionId: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const session = await db.trainingSession.findFirst({
     where: { id: input.sessionId, tenantId: ctx.tenantId },
     select: { id: true, courseId: true, status: true },
@@ -458,7 +458,7 @@ export async function enrolLearner(input: {
   userId?: string | null;
   learnerName: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = enrolmentSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -527,7 +527,7 @@ export async function recordTrainingAttendance(input: {
   minutes: number;
   note?: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = attendanceSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -608,7 +608,7 @@ export async function createTrainingAssessment(input: {
   maxScore: number;
   passingScore: number;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const course = await db.trainingCourse.findFirst({
     where: { id: input.courseId, tenantId: ctx.tenantId },
     select: { id: true },
@@ -661,7 +661,7 @@ export async function recordTrainingAttempt(input: {
   assessorName?: string;
   note?: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = attemptSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -769,7 +769,7 @@ export async function recordTrainingAttempt(input: {
 export async function issueTrainingCertificate(input: {
   enrolmentId: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const enrolment = await db.trainingEnrolment.findFirst({
     where: { id: input.enrolmentId, tenantId: ctx.tenantId },
     include: {
@@ -843,7 +843,7 @@ export async function revokeTrainingCertificate(input: {
   certificateId: string;
   reason: string;
 }): Promise<TrainingResponse> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   const parsed = certificateRevokeSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Check the values." };
@@ -896,7 +896,7 @@ export async function getLearnerTranscript(input: {
     expiresAt: string | null;
   }>;
 }> {
-  const ctx = await requireTenantAdmin();
+  const ctx = await requireTenantAdminWithSubscription();
   if (!input.memberId && !input.userId) {
     return { success: false, error: "Choose a learner." };
   }

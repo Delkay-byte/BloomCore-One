@@ -89,6 +89,8 @@ interface TokenClaims {
   amr?: "pwd" | "pwd+mfa";
   tokenUse?: string;
   aud?: string | string[];
+  /** Server-resolved subscription state from the tab assertion: "ok" or a blocked reason. */
+  sub?: string;
 }
 
 /** Sessions created before MFA verification are refused while enforcing. */
@@ -185,6 +187,7 @@ async function resolveClaims(
       adminId: assertion.adminId,
       amr: assertion.amr as TokenClaims["amr"],
       forcePasswordReset: assertion.forcePasswordReset,
+      sub: assertion.sub,
     };
   }
   if (!allowLegacyCookieSessions()) return null;
@@ -502,6 +505,47 @@ export async function middleware(request: NextRequest) {
     }
   } else if (pathname === firstLoginRoot) {
     return redirectTo(dashboardRoot);
+  }
+
+  // ---------------------------------------------------------------------
+  // SUBSCRIPTION GATE — decided at the earliest safe boundary, before any
+  // protected page shell, skeleton or data is served.
+  //
+  // The tab assertion carries the server-resolved subscription state, computed
+  // with database access from the canonical tenant when the assertion was
+  // minted. An ordinary tenant whose package cannot start money operations is
+  // redirected to Billing & Plan (administrators) or the payment-required
+  // notice (workers and collectors) before anything renders. Billing & Plan,
+  // sign-in, first-login, account recovery and workspace selection stay
+  // reachable so the owner can purchase, renew or secure the account.
+  //
+  // The gate never terminates a session, never confuses a subscription state
+  // with an authentication failure, and never applies to the owner-designated
+  // demonstration tenants (whose assertion carries sub="ok" via the same
+  // server-side resolution). Actions and API handlers keep their own
+  // enforcement, so a direct call cannot bypass this either.
+  // ---------------------------------------------------------------------
+  const subscriptionExempt = [
+    "/admin/billing",
+    "/admin/first-login",
+    "/admin/recovery",
+    "/select-workspace",
+    "/worker/first-login",
+    "/collector/first-login",
+  ];
+  if (
+    claims.sub &&
+    claims.sub !== "ok" &&
+    !subscriptionExempt.some((route) => pathname.startsWith(route))
+  ) {
+    if (pathModule === "admin") {
+      return redirectTo(
+        `/admin/billing?payment=required&state=${encodeURIComponent(claims.sub)}`
+      );
+    }
+    return redirectTo(
+      `/unauthorized?reason=payment_required&state=${encodeURIComponent(claims.sub)}`
+    );
   }
 
   return res();
