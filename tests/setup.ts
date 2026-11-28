@@ -177,6 +177,7 @@ export async function cleanDatabase() {
     prisma.securityEventRecord.deleteMany(),
     prisma.platformOidcSession.deleteMany(),
     prisma.platformOidcLink.deleteMany(),
+    prisma.platformPasswordResetToken.deleteMany(),
     prisma.platformSuperAdmin.deleteMany(),
     prisma.stepUpGrant.deleteMany(),
     prisma.mfaRecoveryCode.deleteMany(),

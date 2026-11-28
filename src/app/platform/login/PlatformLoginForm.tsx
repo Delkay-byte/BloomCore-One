@@ -153,6 +153,14 @@ export default function PlatformLoginForm({
                 required
                 autoComplete="current-password"
               />
+              <div className="mt-1 text-right">
+                <a
+                  href="/platform/forgot-password"
+                  className="text-xs text-brand-700 hover:text-brand-800"
+                >
+                  Forgot password?
+                </a>
+              </div>
             </div>
             <TurnstileWidget
               action={TURNSTILE_ACTIONS.platformLogin}
