@@ -20,6 +20,18 @@ import type { TabSurface } from "./tab-proof";
 export const TAB_ASSERTION_HEADER = "x-bloomcore-tab-assertion";
 export const TAB_ASSERTION_AUDIENCE = "bloomcore-one:tab-assertion";
 export const TAB_ASSERTION_SECONDS = 120;
+/**
+ * Signed assertion-policy version.
+ *
+ * Bumped whenever the routing contract tightens, so an assertion minted
+ * under an older contract cannot keep granting access after a deployment.
+ * The middleware refuses a stale policy version and the service worker
+ * silently mints a replacement; the session itself is never revoked.
+ *
+ * v2 (this release): every business-tenant assertion must carry a
+ * server-resolved subscription state (sub). Pre-v2 assertions may omit it.
+ */
+export const TAB_ASSERTION_POLICY = 2;
 
 function secret(): Uint8Array {
   const value = process.env.JWT_SECRET;
@@ -37,6 +49,8 @@ export interface TabAssertionClaims {
   forcePasswordReset?: boolean;
   /** "ok" or a blocked reason; absent on assertions minted before this existed. */
   sub?: string;
+  /** Signed assertion-policy version. Absent on pre-v2 assertions. */
+  pol?: number;
 }
 
 export async function createTabAssertion(input: {
@@ -63,6 +77,7 @@ export async function createTabAssertion(input: {
         ? "ok"
         : input.subscription.reason || "pending_payment"
       : undefined,
+    pol: TAB_ASSERTION_POLICY,
     iat: now,
     exp: now + ttl,
   } as unknown as Record<string, unknown>)
@@ -96,6 +111,7 @@ export async function verifyTabAssertion(
       amr: typeof claims.amr === "string" ? claims.amr : undefined,
       forcePasswordReset: Boolean(claims.forcePasswordReset),
       sub: typeof claims.sub === "string" ? claims.sub : undefined,
+      pol: typeof claims.pol === "number" ? claims.pol : undefined,
     };
   } catch {
     return null;

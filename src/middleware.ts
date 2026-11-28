@@ -12,6 +12,10 @@ import {
   verifyTabAssertion,
 } from "@/lib/security/tab-assertion";
 import {
+  assertionRefreshHref,
+  subscriptionAssertionStatus,
+} from "@/lib/security/subscription-assertion";
+import {
   isMaintenanceBlocked,
   maintenanceHeaders,
   maintenanceState,
@@ -91,6 +95,8 @@ interface TokenClaims {
   aud?: string | string[];
   /** Server-resolved subscription state from the tab assertion: "ok" or a blocked reason. */
   sub?: string;
+  /** Signed assertion-policy version carried by the tab assertion. */
+  pol?: number;
 }
 
 /** Sessions created before MFA verification are refused while enforcing. */
@@ -188,6 +194,7 @@ async function resolveClaims(
       amr: assertion.amr as TokenClaims["amr"],
       forcePasswordReset: assertion.forcePasswordReset,
       sub: assertion.sub,
+      pol: assertion.pol,
     };
   }
   if (!allowLegacyCookieSessions()) return null;
@@ -348,6 +355,13 @@ export async function middleware(request: NextRequest) {
 
   // Allow public routes (login, health check)
   if (PUBLIC_ROUTES.some((route) => pathname.startsWith(route))) {
+    return next();
+  }
+
+  // The transparent assertion-refresh bridge must be reachable without a
+  // current assertion; it carries no data and immediately re-authenticates
+  // itself through the tab proof.
+  if (pathname === "/auth/refresh") {
     return next();
   }
 
@@ -533,18 +547,38 @@ export async function middleware(request: NextRequest) {
     "/worker/first-login",
     "/collector/first-login",
   ];
+
+  // A stale assertion (older signed policy, or no server-resolved state) is
+  // NEVER treated as "allowed". It is also not an authentication failure:
+  // the service worker re-mints it from the tab proof, so the user keeps the
+  // session and simply sees the refresh bridge for one round trip.
+  const asserted = subscriptionAssertionStatus(claims);
+  if (asserted.status === "stale") {
+    if (request.method === "GET" || request.method === "HEAD") {
+      return redirectTo(
+        assertionRefreshHref(`${pathname}${request.nextUrl.search}`)
+      );
+    }
+    // A server action or form post cannot be replayed transparently; fail
+    // closed with a machine-readable signal instead of executing it.
+    return NextResponse.json(
+      { error: "assertion_refresh_required" },
+      { status: 409, headers: { "cache-control": "no-store" } }
+    );
+  }
+
   if (
-    claims.sub &&
-    claims.sub !== "ok" &&
+    asserted.status === "current" &&
+    asserted.blocked &&
     !subscriptionExempt.some((route) => pathname.startsWith(route))
   ) {
     if (pathModule === "admin") {
       return redirectTo(
-        `/admin/billing?payment=required&state=${encodeURIComponent(claims.sub)}`
+        `/admin/billing?payment=required&state=${encodeURIComponent(asserted.reason)}`
       );
     }
     return redirectTo(
-      `/unauthorized?reason=payment_required&state=${encodeURIComponent(claims.sub)}`
+      `/unauthorized?reason=payment_required&state=${encodeURIComponent(asserted.reason)}`
     );
   }
 
