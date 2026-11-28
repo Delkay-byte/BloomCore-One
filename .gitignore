@@ -48,6 +48,8 @@ Thumbs.db
 
 # Temp/build files
 cookies.txt
+# Local release-gate transcripts (regenerated per run, never committed)
+gate-*.log
 snapshot-sqlite.js
 tsconfig.tsbuildinfo
 
