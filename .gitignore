@@ -73,3 +73,4 @@ blob-report/
 
 # Private evidence files (EVIDENCE_STORAGE_DIR default). Never commit these.
 .data/
+gate-*.png
