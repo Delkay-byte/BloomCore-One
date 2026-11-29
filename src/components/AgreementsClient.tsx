@@ -249,35 +249,49 @@ export default function AgreementsClient({
           </label>
         </div>
         <ul className="mt-3 space-y-3">
-          {onboarding.documents.map((doc) => (
-            <li key={doc.type} className="rounded-lg border border-slate-100 px-3 py-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">{doc.title}</p>
-                  <p className="text-[11px] text-slate-500">
-                    Version {doc.version} · effective {new Date(doc.effectiveDate).toLocaleDateString()}
-                    {doc.conditional ? " · conditional addendum" : ""}
-                  </p>
+          {onboarding.documents.map((doc) => {
+            const needsCurrentVersion = !doc.currentVersion;
+            const canPrepare =
+              !doc.state || doc.state === "presented" || needsCurrentVersion;
+            return (
+              <li key={doc.type} className="rounded-lg border border-slate-100 px-3 py-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">{doc.title}</p>
+                    <p className="text-[11px] text-slate-500">
+                      Version {doc.version} · effective {new Date(doc.effectiveDate).toLocaleDateString()}
+                      {doc.conditional ? " · conditional addendum" : ""}
+                    </p>
+                    {needsCurrentVersion && doc.recordedVersion && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-700">
+                        Version {doc.recordedVersion} is on record. Version {doc.version} requires fresh review and signature.
+                      </p>
+                    )}
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
+                    {stateLabel(doc.state)}
+                  </span>
                 </div>
-                <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
-                  {stateLabel(doc.state)}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Server-rendered controlled text: {doc.controlledHashConfigured ? "ready" : "not configured"}
-              </p>
-              {(!doc.state || doc.state === "presented") && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs mt-2"
-                  disabled={busy || !onboarding.profileComplete || !onboarding.bloomcoreSignatoryConfigured || !doc.controlledHashConfigured}
-                  onClick={() => void prepare(doc.type)}
-                >
-                  {doc.state === "presented" ? "Review and sign" : "Prepare controlled instrument"}
-                </button>
-              )}
-            </li>
-          ))}
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Server-rendered controlled text: {doc.controlledHashConfigured ? "ready" : "not configured"}
+                </p>
+                {canPrepare && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs mt-2"
+                    disabled={busy || !onboarding.profileComplete || !onboarding.bloomcoreSignatoryConfigured || !doc.controlledHashConfigured}
+                    onClick={() => void prepare(doc.type)}
+                  >
+                    {needsCurrentVersion && doc.recordedVersion
+                      ? "Prepare current version"
+                      : doc.state === "presented"
+                        ? "Review and sign"
+                        : "Prepare controlled instrument"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
 
         {prepared && (

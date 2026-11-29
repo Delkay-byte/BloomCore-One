@@ -21,6 +21,10 @@ import {
   getPlatformAuditLogs,
   PLATFORM_AUDIT_ACTIONS,
 } from "@/lib/platform-audit";
+import {
+  isSubscriptionExemptionKind,
+  SUBSCRIPTION_EXEMPTION_KINDS,
+} from "@/lib/billing/exemption";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import {
   guardLogin,
@@ -798,6 +802,109 @@ export async function enrollTenant(
 // ---------------------------------------------------------------------------
 // Tenant lifecycle + configuration
 // ---------------------------------------------------------------------------
+
+/**
+ * Grant or revoke the internal testing/demonstration subscription exemption.
+ *
+ * Platform operators only. The reason is mandatory in both directions so the
+ * audit trail explains why a tenant stopped being billed. This never writes a
+ * payment, activates a customer subscription, or changes another tenant.
+ */
+export async function setTenantSubscriptionExemption(
+  tenantId: string,
+  input: {
+    exempt: boolean;
+    kind?: string;
+    reason: string;
+  }
+): Promise<PlatformActionResponse> {
+  const session = await requirePlatformAdmin();
+  if (!(await platformSensitiveAllowed(session, "platform:mutate"))) {
+    return {
+      success: false,
+      error: "Too many administrative requests. Please wait and try again.",
+    };
+  }
+
+  const reason = input.reason?.trim();
+  if (!reason || reason.length < 5) {
+    return { success: false, error: "A reason of at least 5 characters is required" };
+  }
+  if (reason.length > 500) {
+    return { success: false, error: "The reason must be 500 characters or fewer" };
+  }
+  const kind = input.exempt ? input.kind?.trim() : null;
+  if (input.exempt && !isSubscriptionExemptionKind(kind)) {
+    return {
+      success: false,
+      error: `Choose an exemption kind: ${SUBSCRIPTION_EXEMPTION_KINDS.join(", ")}`,
+    };
+  }
+
+  const tenant = await db.businessTenant.findUnique({
+    where: { id: tenantId },
+    select: {
+      id: true,
+      code: true,
+      subscriptionExempt: true,
+      subscriptionExemptionKind: true,
+    },
+  });
+  if (!tenant) return { success: false, error: "Tenant not found" };
+  if (tenant.subscriptionExempt === input.exempt) {
+    return {
+      success: false,
+      error: input.exempt
+        ? "This business already has a subscription exemption"
+        : "This business is not subscription-exempt",
+    };
+  }
+
+  const now = new Date();
+  await db.$transaction(async (tx) => {
+    await tx.businessTenant.update({
+      where: { id: tenant.id },
+      data: input.exempt
+        ? {
+            subscriptionExempt: true,
+            subscriptionExemptionKind: kind,
+            subscriptionExemptionReason: reason,
+            subscriptionExemptionGrantedAt: now,
+            subscriptionExemptionGrantedBy: session.adminId,
+          }
+        : {
+            subscriptionExempt: false,
+            subscriptionExemptionKind: null,
+            subscriptionExemptionReason: reason,
+            subscriptionExemptionGrantedAt: null,
+            subscriptionExemptionGrantedBy: null,
+          },
+    });
+    await tx.platformAuditLog.create({
+      data: {
+        actorId: session.adminId,
+        actorEmail: session.email,
+        action: PLATFORM_AUDIT_ACTIONS.TENANT_SUBSCRIPTION_EXEMPTION_CHANGED,
+        tenantId: tenant.id,
+        tenantCode: tenant.code,
+        entityType: "BusinessTenant",
+        entityId: tenant.id,
+        details: JSON.stringify({
+          before: {
+            exempt: tenant.subscriptionExempt,
+            kind: tenant.subscriptionExemptionKind,
+          },
+          after: { exempt: input.exempt, kind },
+        }),
+        reason,
+      },
+    });
+  });
+
+  revalidatePath(`/platform/tenants/${tenant.id}`);
+  revalidatePath("/platform/tenants");
+  return { success: true };
+}
 
 export async function setTenantStatus(
   tenantId: string,

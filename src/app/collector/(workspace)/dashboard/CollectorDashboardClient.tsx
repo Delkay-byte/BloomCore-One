@@ -33,6 +33,7 @@ import { syncPendingTransactions, checkConnectivity, startAutoSync, stopAutoSync
 import { OfflineStorageError } from "@/lib/errors/friendly";
 import OfflineSyncStatus from "@/components/OfflineSyncStatus";
 import OfflineRequestPanel from "@/components/OfflineRequestPanel";
+import AgreementNoticeCard from "@/components/agreements/AgreementNoticeCard";
 import OfflineUnlockGate from "@/components/OfflineUnlockGate";
 import {
   OfflineLockedError,
@@ -886,6 +887,7 @@ export default function CollectorDashboardPage({
 
   return (
     <div className="space-y-5">
+      <AgreementNoticeCard />
       {/* Header: one primary business action plus a compact, non-duplicated status area. */}
       <div className="card !p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

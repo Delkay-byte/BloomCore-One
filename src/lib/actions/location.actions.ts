@@ -7,6 +7,7 @@ import { checkPackageLimit } from "@/lib/pricing/limits";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { validateStatusTransition } from "@/lib/security/status";
+import { generateUniqueLocationCode, isUniqueConstraintError } from "@/lib/location-code";
 
 export interface ActionResponse {
   success: boolean;
@@ -19,7 +20,8 @@ export interface ActionResponse {
  *
  * Every function here resolves the tenant from the server session and scopes
  * its query by tenantId. Location codes are unique per tenant (not globally),
- * so two businesses can both run an "ACC-001" branch.
+ * so two businesses can both run the same human-readable branch code. New
+ * codes are generated server-side; existing codes are never rewritten.
  *
  * Previously getActiveLocations() and getLocationById() had no authorization
  * guard at all and returned data across the whole database.
@@ -32,7 +34,6 @@ export async function createLocation(
 
   const raw = {
     name: (formData.get("name") as string)?.trim(),
-    code: (formData.get("code") as string)?.trim().toUpperCase(),
     description: (formData.get("description") as string)?.trim() || undefined,
     address: (formData.get("address") as string)?.trim() || undefined,
     contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
@@ -44,22 +45,37 @@ export async function createLocation(
     return { success: false, error: validated.error.issues[0].message };
   }
 
-  // Uniqueness is per tenant.
-  const existing = await db.location.findFirst({
-    where: { code: validated.data.code, tenantId: ctx.tenantId },
-  });
-  if (existing) {
-    return { success: false, error: "A location with this code already exists" };
-  }
-
   const limit = await checkPackageLimit(ctx.tenantId, "locations");
   if (!limit.allowed) {
     return { success: false, error: limit.message ?? "Package limit reached" };
   }
 
-  const location = await db.location.create({
-    data: { ...validated.data, tenantId: ctx.tenantId },
-  });
+  // The browser never chooses the code. The unique constraint is the final
+  // authority for concurrent creates, so a collision is retried with fresh
+  // random material instead of trusting the pre-check alone.
+  let location: Awaited<ReturnType<typeof db.location.create>> | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const code = await generateUniqueLocationCode(async (candidate) =>
+      Boolean(
+        await db.location.findFirst({
+          where: { tenantId: ctx.tenantId, code: candidate },
+          select: { id: true },
+        })
+      )
+    );
+    try {
+      location = await db.location.create({
+        data: { ...validated.data, code, tenantId: ctx.tenantId },
+      });
+      break;
+    } catch (error) {
+      if (isUniqueConstraintError(error) && attempt < 5) continue;
+      throw error;
+    }
+  }
+  if (!location) {
+    return { success: false, error: "Unable to allocate a unique location code. Please try again." };
+  }
 
   await createAuditLog({
     userId: ctx.userId,
@@ -87,7 +103,6 @@ export async function updateLocation(
 
   const raw = {
     name: (formData.get("name") as string)?.trim(),
-    code: (formData.get("code") as string)?.trim().toUpperCase(),
     description: (formData.get("description") as string)?.trim() || undefined,
     address: (formData.get("address") as string)?.trim() || undefined,
     contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
@@ -99,17 +114,8 @@ export async function updateLocation(
     return { success: false, error: validated.error.issues[0].message };
   }
 
-  const existing = await db.location.findFirst({
-    where: {
-      code: validated.data.code,
-      tenantId: ctx.tenantId,
-      id: { not: locationId },
-    },
-  });
-  if (existing) {
-    return { success: false, error: "A location with this code already exists" };
-  }
-
+  // The existing code is preserved. Renaming a location must never break
+  // workers, daily accounts, transfers or reports that refer to it.
   const location = await db.location.update({
     where: { id: locationId },
     data: validated.data,
@@ -120,7 +126,7 @@ export async function updateLocation(
     action: "location.updated",
     entityType: "location",
     entityId: locationId,
-    details: { name: location.name },
+    details: { name: location.name, code: location.code },
   });
 
   revalidatePath("/admin/locations");

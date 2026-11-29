@@ -1689,6 +1689,10 @@ export interface AgreementOnboardingState {
     conditional: boolean;
     state: string | null;
     agreementId: string | null;
+    /** Version of the latest recorded row, or null when none exists. */
+    recordedVersion: string | null;
+    /** True only when the recorded row is for the current catalogue version. */
+    currentVersion: boolean;
     controlledHashConfigured: boolean;
   }[];
 }
@@ -1749,6 +1753,8 @@ export async function getAgreementOnboardingState(): Promise<
           conditional: entry.conditional,
           state: byType.get(entry.type)?.state ?? null,
           agreementId: byType.get(entry.type)?.id ?? null,
+          recordedVersion: byType.get(entry.type)?.version ?? null,
+          currentVersion: byType.get(entry.type)?.version === entry.version,
           // Controlled instruments are rendered from the versioned server source;
           // approval is tied to LEGAL_INSTRUMENT_VERSION, not a per-business hash.
           controlledHashConfigured: true,
@@ -1837,15 +1843,30 @@ export async function presentControlledAgreement(
     where: { tenantId: ctx.tenantId, type: parsed.data.type },
     orderBy: { createdAt: "desc" },
   });
+  let supersededId: string | null = null;
   if (latest) {
-    if (latest.state === "presented") {
-      return {
-        success: true,
-        data: { id: latest.id, documentSha256: latest.documentSha256, documentText: latest.documentText, version: latest.version },
-      };
-    }
-    if (["accepted", "awaiting_countersignature", "executed", "active", "superseded"].includes(latest.state)) {
-      return { success: false, error: "This instrument version has already been accepted for this business." };
+    if (latest.version === catalogue.version) {
+      if (latest.state === "presented") {
+        return {
+          success: true,
+          data: { id: latest.id, documentSha256: latest.documentSha256, documentText: latest.documentText, version: latest.version },
+        };
+      }
+      if (["accepted", "awaiting_countersignature", "executed", "active", "superseded"].includes(latest.state)) {
+        return { success: false, error: "This instrument version has already been accepted for this business." };
+      }
+    } else if (
+      ["presented", "accepted", "awaiting_countersignature", "executed", "active"].includes(
+        latest.state
+      )
+    ) {
+      // A reissued controlled instrument requires fresh acceptance. The old
+      // row and its execution evidence are retained, never overwritten.
+      await db.participationAgreement.update({
+        where: { id: latest.id },
+        data: { state: "superseded" },
+      });
+      supersededId = latest.id;
     }
   }
   const agreement = await db.participationAgreement.create({
@@ -1877,6 +1898,7 @@ export async function presentControlledAgreement(
       type: parsed.data.type,
       version: catalogue.version,
       documentSha256: hash,
+      supersededAgreementId: supersededId,
       financialMutation: false,
     },
   });

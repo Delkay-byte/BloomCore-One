@@ -307,8 +307,10 @@ async function main() {
       id: "e2e-collector",
       tenantId: tenantA.id,
       userId: collectorUser.id,
-      branchId: locationA.id,
       status: "active",
+      // The tenant has one branch. Without this, contribution recording refuses
+      // the collection and asks for a branch the collector cannot choose.
+      branchId: locationA.id,
     },
   });
   await prisma.collector.create({

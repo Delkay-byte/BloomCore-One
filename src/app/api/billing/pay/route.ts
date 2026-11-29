@@ -9,6 +9,7 @@ import {
 } from "@/lib/payments/zeli-subscriptions";
 import type { MobileMoneyProvider } from "@/lib/payments/paystack";
 import { customerPaymentMessage } from "@/lib/payments/live-readiness";
+import { isSubscriptionExempt } from "@/lib/billing/exemption";
 
 /**
  * POST /api/billing/pay
@@ -38,6 +39,17 @@ export async function POST(request: NextRequest) {
   const ctx = await getApiTenantContext("admin");
   if (!ctx || ctx.role !== "admin") {
     return NextResponse.json({ ok: false, error: "Not authenticated." }, { status: 401 });
+  }
+
+  if (await isSubscriptionExempt(ctx.tenantId)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "This account is subscription-exempt. No payment is required.",
+        state: "closed",
+      },
+      { status: 409 }
+    );
   }
 
   const limit = await consumeRateLimit(

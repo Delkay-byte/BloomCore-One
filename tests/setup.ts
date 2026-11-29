@@ -60,6 +60,7 @@ export async function cleanDatabase() {
     prisma.messagingTemplate.deleteMany(),
     prisma.tenantMessagingConfig.deleteMany(),
     prisma.customerMessagingPreference.deleteMany(),
+    prisma.customerPrivacyNoticeAcceptance.deleteMany(),
     // Phase 5 rows reference collectors, sessions and each other, so they must
     // be removed before the collector and customer parents.
     prisma.offlineActionRequest.deleteMany(),

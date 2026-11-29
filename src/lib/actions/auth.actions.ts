@@ -27,6 +27,7 @@ import {
 } from "@/lib/session-issuance";
 import { loginSchema } from "@/lib/validations";
 import { createAuditLog } from "@/lib/audit";
+import { tenantRequiresFirstPayment } from "@/lib/billing/exemption";
 import { recordSecurityEvent } from "@/lib/security/events";
 import { resolveEffectiveNotice } from "@/lib/risk-intelligence/notice-resolution";
 import { getTenantContext } from "@/lib/tenant";
