@@ -2572,9 +2572,27 @@ model PlatformSuperAdmin {
 
   auditLogs PlatformAuditLog[]
   oidcLinks PlatformOidcLink[]
+  passwordResetTokens PlatformPasswordResetToken[]
   assignedSupportRequests SupportRequest[] @relation("SupportAssignment")
 
   @@index([status])
+}
+
+/// Single-use Platform Super Admin password-recovery token.
+/// The raw token exists only in the recovery email; only its SHA-256 hash is
+/// stored. Bound to one administrator, short-lived and consumed atomically.
+model PlatformPasswordResetToken {
+  id              String    @id @default(cuid())
+  platformAdminId String
+  tokenHash       String    @unique // SHA-256 hash of the raw token — never store the token
+  expiresAt       DateTime
+  usedAt          DateTime?
+  createdAt       DateTime  @default(now())
+
+  platformAdmin PlatformSuperAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Cascade)
+
+  @@index([platformAdminId])
+  @@index([expiresAt])
 }
 
 /// OIDC identity link between a BloomCore Identity (Control Center / Authentik)

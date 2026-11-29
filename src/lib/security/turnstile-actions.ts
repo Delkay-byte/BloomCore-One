@@ -11,6 +11,7 @@ export const TURNSTILE_ACTIONS = {
   staffLogin: "login",
   adminLogin: "admin_login",
   platformLogin: "platform_login",
+  platformPasswordReset: "platform_password_reset",
   passwordReset: "password_reset",
   /** Public account enquiry form on the marketing site. */
   accountEnquiry: "account_enquiry",

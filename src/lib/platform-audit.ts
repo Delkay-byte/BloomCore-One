@@ -17,6 +17,9 @@ export const PLATFORM_AUDIT_ACTIONS = {
   PLATFORM_LOGIN_FAILED: "platform.login_failed",
   PLATFORM_LOGOUT: "platform.logout",
   PLATFORM_PASSWORD_CHANGED: "platform.password_changed",
+  PLATFORM_PASSWORD_RECOVERY_REQUESTED: "platform.password_recovery_requested",
+  PLATFORM_PASSWORD_RECOVERY_COMPLETED: "platform.password_recovery_completed",
+  PLATFORM_PASSWORD_RECOVERY_DELIVERY_FAILED: "platform.password_recovery_delivery_failed",
   // OIDC SSO (feature-flagged; see docs/SSO-INTEGRATION.md)
   PLATFORM_SSO_START: "platform.sso_start",
   PLATFORM_SSO_SUCCESS: "platform.sso_success",

@@ -243,6 +243,12 @@ export const RATE_LIMITS = {
   passwordResetIp: { limit: 5, windowMs: 15 * 60 * 1000 },
   /** Password reset submissions, per IP. */
   passwordResetSubmitIp: { limit: 10, windowMs: 15 * 60 * 1000 },
+  /** Platform Super Admin recovery requests, per IP. */
+  platformRecoveryIp: { limit: 5, windowMs: 15 * 60 * 1000 },
+  /** Platform Super Admin recovery requests, per account identifier. */
+  platformRecoveryIdentifier: { limit: 3, windowMs: 15 * 60 * 1000 },
+  /** Platform recovery token submissions and validation attempts, per IP. */
+  platformRecoverySubmitIp: { limit: 10, windowMs: 15 * 60 * 1000 },
   /** MFA verification attempts, per IP and per subject. */
   mfaIp: { limit: 10, windowMs: 10 * 60 * 1000 },
   mfaSubject: { limit: 5, windowMs: 10 * 60 * 1000 },

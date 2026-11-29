@@ -38,7 +38,7 @@ export default defineConfig({
       // and the phone-width sign-in card check. Its narrow layout hides the marketing
       // panel that some desktop login assertions read, so those stay desktop-only.
       testIgnore:
-        /mobile\.spec\.ts|maacash-offline-status\.spec\.ts|maacash-auth-security\.spec\.ts|deployment-smoke\.spec\.ts/,
+        /mobile\.spec\.ts|maacash-offline-status\.spec\.ts|maacash-auth-security\.spec\.ts|platform-password-recovery\.spec\.ts|deployment-smoke\.spec\.ts/,
     },
     {
       name: "mobile-chromium",
@@ -46,7 +46,7 @@ export default defineConfig({
       // `maacash-coming-soon` and `maacash-login-mobile` are the phone-width checks for
       // the notices and the four sign-in cards.
       testMatch:
-        /(mobile|maacash-offline-status|maacash-auth-security|maacash-coming-soon|maacash-login-mobile)\.spec\.ts/,
+        /(mobile|maacash-offline-status|maacash-auth-security|platform-password-recovery|maacash-coming-soon|maacash-login-mobile)\.spec\.ts/,
     },
   ],
   webServer: process.env.E2E_BASE_URL

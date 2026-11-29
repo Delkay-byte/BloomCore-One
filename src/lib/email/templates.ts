@@ -102,6 +102,48 @@ export function passwordResetEmail(options: {
   };
 }
 
+export function platformPasswordResetEmail(options: {
+  fullName: string;
+  token: string;
+  expiresInMinutes: number;
+}) {
+  const url = `${appBaseUrl()}/platform/reset-password?token=${encodeURIComponent(options.token)}`;
+  const intro = `Hello ${options.fullName}, a password reset was requested for the MaaCash Platform Super Admin account registered to this address.`;
+  return {
+    subject: "Reset your MaaCash Platform Super Admin password",
+    html: layout({
+      heading: "Reset your platform password",
+      intro,
+      actionLabel: "Choose a new platform password",
+      actionUrl: url,
+      expiry: `This link expires in ${options.expiresInMinutes} minutes and can be used once.`,
+      securityNote:
+        "If you did not request this, ignore this email. Your current password keeps working, your multi-factor authentication settings are unchanged, and no one can sign in with this link.",
+    }),
+    text: `${intro}\n\nReset: ${url}\n\nThis link expires in ${options.expiresInMinutes} minutes and can be used once.\n\nIf you did not request this, ignore this email. Your MFA settings are unchanged.`,
+  };
+}
+
+export function platformPasswordChangedEmail(options: {
+  fullName: string;
+  changedAt: Date;
+}) {
+  const when = options.changedAt.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  const intro = `Hello ${options.fullName}, the password for your MaaCash Platform Super Admin account was reset on ${when}.`;
+  return {
+    subject: "Your MaaCash Platform Super Admin password was reset",
+    html: layout({
+      heading: "Platform password reset",
+      intro,
+      actionLabel: "Open Platform Sign In",
+      actionUrl: `${appBaseUrl()}/platform/login`,
+      expiry: "Your multi-factor authentication settings and recovery codes have not changed.",
+      securityNote:
+        "If you did not make this change, contact the platform owner immediately. This message never contains your password.",
+    }),
+    text: `${intro}\n\nSign in: ${appBaseUrl()}/platform/login\n\nMFA settings and recovery codes are unchanged. If you did not make this change, contact the platform owner immediately.`,
+  };
+}
 export function platformPaymentEmail(options: {
   tenantName: string;
   tenantCode: string;

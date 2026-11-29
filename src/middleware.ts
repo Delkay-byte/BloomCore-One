@@ -69,7 +69,11 @@ const LEGACY_COOKIE = "bik-prestige-token";
  *     never act as a tenant user.
  */
 const PLATFORM_COOKIE = "bik-platform-session";
-const PLATFORM_PUBLIC_ROUTES = ["/platform/login"];
+const PLATFORM_PUBLIC_ROUTES = [
+  "/platform/login",
+  "/platform/forgot-password",
+  "/platform/reset-password",
+];
 
 // Public routes (login, health check). "/workspace" is handled explicitly
 // above as a redirect-only entry point. "/migrate" must stay public: it is the
@@ -269,7 +273,18 @@ export async function middleware(request: NextRequest) {
       // same forwarding using getPlatformSession(), which consults the
       // registry, so an operator with a live session still lands on the
       // dashboard and a revoked one simply sees the sign-in form.
-      return next();
+      const publicResponse = next();
+      publicResponse.headers.set("Cache-Control", "no-store, max-age=0");
+      if (
+        pathname.startsWith("/platform/forgot-password") ||
+        pathname.startsWith("/platform/reset-password")
+      ) {
+        // Recovery pages carry a single-use token in the URL: never index,
+        // cache or leak it through a referrer.
+        publicResponse.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+        publicResponse.headers.set("Referrer-Policy", "no-referrer");
+      }
+      return publicResponse;
     }
 
     const platformClaims = await resolveClaims(request, PLATFORM_COOKIE);
