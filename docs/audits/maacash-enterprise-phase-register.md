@@ -188,4 +188,6 @@ the final phase.** Nothing in Phase 1 claims it.
 3. No control weakened to make a test pass; no secret, real customer data or
    production action.
 4. A branch pushed and a pull request opened — never merged, never force-pushed
-   — and only with owner approval.
+   — and only with owner approval. Phase 1: branch
+   `feat/maacash-enterprise-controls-phase0-phase1`, PR
+   [#77](https://github.com/Delkay-byte/BloomCore-One/pull/77).

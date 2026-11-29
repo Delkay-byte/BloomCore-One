@@ -197,7 +197,7 @@ as outstanding rather than claimed as done.
 | Item | State |
 | --- | --- |
 | Branch pushed | `feat/maacash-enterprise-controls-phase0-phase1` |
-| Pull request | Opened against `main`, **not merged** |
+| Pull request | [#77](https://github.com/Delkay-byte/BloomCore-One/pull/77) against `main`, **not merged** |
 | Migration | Committed; applied to disposable PostgreSQL; verified no drift |
 | Production | Untouched |
 
