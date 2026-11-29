@@ -34,7 +34,6 @@ async function main() {
     ["Password Reset Tokens", () => prisma.passwordResetToken.deleteMany({})],
     ["Offline Transactions", () => prisma.offlineTransaction.deleteMany({})],
     ["Device Enrollments", () => prisma.deviceEnrollment.deleteMany({})],
-    ["Audit Logs", () => prisma.auditLog.deleteMany({})],
     ["Contribution Allocations", () => prisma.contributionAllocation.deleteMany({})],
     ["Contributions", () => prisma.contribution.deleteMany({})],
     ["Commissions", () => prisma.commission.deleteMany({})],
@@ -56,6 +55,14 @@ async function main() {
     console.log(`  ✓ ${name}: ${result.count} deleted`);
     totalDeleted += result.count;
   }
+
+  // Audit history is deliberately never deleted here. Financial audit rows are
+  // append-only in the database; retention, if a legal requirement demands it,
+  // runs as its own reviewed job with an explicit retention window and its own
+  // evidence. A cleanup script that "tidies" the audit trail destroys the
+  // record of what it removed.
+  const auditRetained = await prisma.auditLog.count();
+  console.log(`  ✓ Audit Logs: ${auditRetained} retained (append-only, never deleted)`);
 
   // Verify
   const userCount = await prisma.user.count();

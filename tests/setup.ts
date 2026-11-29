@@ -48,6 +48,8 @@ export async function cleanDatabase() {
     prisma.withdrawalPolicyHistory.deleteMany(),
     prisma.withdrawalPolicy.deleteMany(),
     prisma.stepUpGrant.deleteMany(),
+    prisma.financialApproval.deleteMany(),
+    prisma.financialControlPolicy.deleteMany(),
     prisma.customerWithdrawalRequest.deleteMany(),
     prisma.evidenceAttachment.deleteMany(),
     prisma.susuCycle.deleteMany(),

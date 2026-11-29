@@ -381,10 +381,14 @@ describe("Password security", () => {
 describe("Idempotency protection", () => {
   it("prevents duplicate contributions", async () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "SEC-ID1");
+    // Reference identities are tenant-scoped: a row with no tenant is outside
+    // the uniqueness guarantee, exactly as it is outside every tenant report.
+    const tenantId = account.tenantId;
     const referenceId = "CON-SEC-UNIQUE-001";
 
     await prisma.contribution.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         amount: 50,
@@ -398,6 +402,7 @@ describe("Idempotency protection", () => {
     await expect(
       prisma.contribution.create({
         data: {
+          tenantId,
           accountId: account.id,
           cycleId: cycle.id,
           amount: 50,
@@ -413,10 +418,12 @@ describe("Idempotency protection", () => {
   it("prevents duplicate withdrawals", async () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "SEC-ID2");
     await recordContribution(account.id, cycle.id, 250, adminId);
+    const tenantId = account.tenantId;
     const referenceId = "WDR-SEC-UNIQUE-001";
 
     await prisma.withdrawal.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         requestedAmount: 100,
@@ -432,6 +439,7 @@ describe("Idempotency protection", () => {
     await expect(
       prisma.withdrawal.create({
         data: {
+          tenantId,
           accountId: account.id,
           cycleId: cycle.id,
           requestedAmount: 100,

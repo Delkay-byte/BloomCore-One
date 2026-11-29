@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdminSusu } from "@/lib/tenant";
+import { requireTenantAdminMomo, requireTenantAdminSusu } from "@/lib/tenant";
 import { createAuditLog, createAuditLogTx } from "@/lib/audit";
 import { recordSecurityEvent } from "@/lib/security/events";
 import {
@@ -13,6 +13,8 @@ import {
   reverseWithdrawal,
 } from "@/lib/actions/financial-reversal.actions";
 import { reverseRemittance } from "@/lib/actions/susu-collector.actions";
+import { processWithdrawal } from "@/lib/actions/susu-withdrawal.actions";
+import { correctDailyAccountWithApproval } from "@/lib/actions/daily-account.actions";
 import { revalidatePath } from "next/cache";
 
 /**
@@ -62,6 +64,21 @@ export async function approveFinancialApproval(
     };
   }
 
+  // Applying a money operation runs the module that owns it. Check that access
+  // before claiming the request, so a Susu-only administrator is told plainly
+  // instead of leaving the request stranded between the two modules.
+  if (approval.action === "susu.withdrawal") {
+    try {
+      await requireTenantAdminMomo();
+    } catch {
+      return {
+        success: false,
+        error:
+          "Applying a withdrawal approval needs both Susu and MoMo access. Ask an administrator with both modules.",
+      };
+    }
+  }
+
   // Concurrency gate for the approval decision itself.
   const claimed = await db.financialApproval.updateMany({
     where: {
@@ -81,7 +98,23 @@ export async function approveFinancialApproval(
   }
 
   const execution =
-    approval.action === "susu.withdrawal.reverse"
+    approval.action === "susu.withdrawal"
+      ? await processWithdrawal({
+          accountId: approval.targetId,
+          requestedAmount: (approval.amountMinor ?? 0) / 100,
+          notes: approval.reason,
+          idempotencyKey: approval.requestKey ?? undefined,
+          referenceIdOverride: approval.requestKey ?? undefined,
+          stepUpToken,
+          branchId: approval.scopeBranchId ?? undefined,
+          approvalId: approval.id,
+        })
+      : approval.action === "finance.daily_account.correct"
+        ? await correctDailyAccountWithApproval({
+            approvalId: approval.id,
+            stepUpToken,
+          })
+      : approval.action === "susu.withdrawal.reverse"
       ? await reverseWithdrawal({
           withdrawalId: approval.targetId,
           reason: approval.reason,
@@ -125,12 +158,16 @@ export async function approveFinancialApproval(
   await createAuditLog({
     userId: ctx.userId,
     tenantId: ctx.tenantId,
+    branchId: approval.scopeBranchId ?? null,
     action: "finance.approval_applied",
     entityType: approval.targetType,
     entityId: approval.targetId,
     details: {
       approvalId: approval.id,
       operation: approval.action,
+      amountMinor: approval.amountMinor,
+      payloadHash: approval.payloadHash,
+      policyVersionIds: approval.policyVersionIds,
       requestedBy: approval.requestedBy,
       approvedBy: ctx.userId,
     },
@@ -181,6 +218,7 @@ export async function rejectFinancialApproval(
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: approval.scopeBranchId ?? null,
         action: "finance.approval_rejected",
         entityType: approval.targetType,
         entityId: approval.targetId,

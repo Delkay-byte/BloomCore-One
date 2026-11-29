@@ -12,6 +12,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { createPrismaClient } from "@/lib/prisma-client";
+import { openAuditRetentionWindow } from "@/lib/audit-retention";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -45,8 +46,12 @@ let grantSeq = 0;
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET!);
 
 async function resetDatabase() {
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","StepUpGrant","MfaRecoveryCode","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
+  // Audit rows are append-only on PostgreSQL: the retention window is the
+  // sanctioned maintenance path and is scoped to this transaction.
+  await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    await tx.$executeRawUnsafe(`
+      TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","StepUpGrant","MfaRecoveryCode","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
       "AuthThrottle","RateLimitCounter","PlatformAuditLog","PlatformSuperAdmin",
       "OfflineTransaction","DeviceEnrollment","PasswordResetToken","AuditLog",
       "CustomerImportRowEvent","CustomerImportRow","CustomerImportBatch",
@@ -54,7 +59,8 @@ async function resetDatabase() {
       "Withdrawal","Contribution","SusuCycle","SusuAccount","CollectorRemittance",
       "CollectorCustomerAssignment","Collector","Customer","Location","User",
       "BusinessTenant" CASCADE
-  `);
+    `);
+  });
 }
 
 async function seed() {

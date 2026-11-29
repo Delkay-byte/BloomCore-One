@@ -387,7 +387,12 @@ export async function payWithdrawalRequest(input: {
         return { success: false, error: result.error };
       }
       const withdrawal = await db.withdrawal.findUnique({
-        where: { referenceId: `WDR-${request.reference}` },
+        where: {
+          tenantId_referenceId: {
+            tenantId: ctx.tenantId,
+            referenceId: `WDR-${request.reference}`,
+          },
+        },
         select: { id: true },
       });
       await db.$transaction(async (tx) => {

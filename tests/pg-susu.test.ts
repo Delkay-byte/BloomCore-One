@@ -91,13 +91,25 @@ describe("PostgreSQL: Insufficient balance", () => {
 describe("PostgreSQL: Idempotency", () => {
   it("rejects duplicate referenceId", async () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "ID1");
+    // Identity is tenant-scoped, so the row needs the tenant that owns it.
+    const tenant = await prisma.businessTenant.create({
+      data: {
+        code: `PG-ID-${Date.now()}`,
+        name: "Idempotency tenant",
+        status: "ACTIVE",
+        susuEnabled: true,
+        onboardingStatus: "COMPLETED",
+      },
+    });
+    const tenantId = tenant.id;
+    await prisma.susuAccount.update({ where: { id: account.id }, data: { tenantId } });
     const ref = "CON-IDEMP-UNIQUE";
     await prisma.contribution.create({
-      data: { accountId: account.id, cycleId: cycle.id, amount: 50, collectionDate: new Date(), channel: "direct_office", recordedById: adminId, referenceId: ref },
+      data: { tenantId, accountId: account.id, cycleId: cycle.id, amount: 50, collectionDate: new Date(), channel: "direct_office", recordedById: adminId, referenceId: ref },
     });
     await expect(
       prisma.contribution.create({
-        data: { accountId: account.id, cycleId: cycle.id, amount: 50, collectionDate: new Date(), channel: "direct_office", recordedById: adminId, referenceId: ref },
+        data: { tenantId, accountId: account.id, cycleId: cycle.id, amount: 50, collectionDate: new Date(), channel: "direct_office", recordedById: adminId, referenceId: ref },
       })
     ).rejects.toThrow();
   });

@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createPrismaClient } from "@/lib/prisma-client";
 import { assertDisposablePostgresTarget } from "./pg-safety";
+import { openAuditRetentionWindow } from "@/lib/audit-retention";
 
 const pgTarget = assertDisposablePostgresTarget(process.env.PG_DATABASE_URL);
 
@@ -53,8 +54,12 @@ import { normalizeContributionPayload } from "@/lib/offline/payload";
 const prisma = createPrismaClient(pgTarget.url);
 
 async function resetDatabase() {
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
+  // Audit rows are append-only on PostgreSQL: the retention window is the
+  // sanctioned maintenance path and is scoped to this transaction.
+  await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    await tx.$executeRawUnsafe(`
+      TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
       "AuthThrottle","RateLimitCounter","PlatformAuditLog","PlatformSuperAdmin",
       "OfflineTransaction","DeviceEnrollment","PasswordResetToken","AuditLog",
       "CustomerImportRowEvent","CustomerImportRow","CustomerImportBatch",
@@ -62,7 +67,8 @@ async function resetDatabase() {
       "Withdrawal","Contribution","SusuCycle","SusuAccount","CollectorRemittance",
       "CollectorCustomerAssignment","Collector","Customer","Location","User",
       "BusinessTenant" CASCADE
-  `);
+    `);
+  });
 }
 
 async function seed() {
@@ -222,7 +228,7 @@ describe("offline sync on PostgreSQL", () => {
     expect(retryBody.message).toBe("Transaction already processed");
 
     expect(await prisma.contribution.count({ where: { referenceId: `CON-${body.idempotencyKey}` } })).toBe(1);
-    const queued = await prisma.offlineTransaction.findUnique({
+    const queued = await prisma.offlineTransaction.findFirst({
       where: { idempotencyKey: body.idempotencyKey },
     });
     expect(queued?.status).toBe("synced");
@@ -393,11 +399,11 @@ describe("offline sync on PostgreSQL", () => {
     expect((await retry.json()).success).toBe(true);
     expect(await prisma.contribution.count({ where: { referenceId: `CON-${key}` } })).toBe(1);
     expect(
-      (await prisma.offlineTransaction.findUnique({ where: { idempotencyKey: key } }))?.status
+      (await prisma.offlineTransaction.findFirst({ where: { idempotencyKey: key } }))?.status
     ).toBe("synced");
   });
 
-  it("rejects an idempotency key owned by another tenant", async () => {
+  it("keeps an idempotency key inside the tenant that owns it", async () => {
     const { account } = await seed();
     const firstDevice = await prisma.deviceEnrollment.findFirstOrThrow();
     const key = `offline-tenant-${Date.now()}`;
@@ -447,6 +453,10 @@ describe("offline sync on PostgreSQL", () => {
     state.userId = otherAdmin.id;
     state.tenantId = otherTenant.id;
 
+    // The other tenant reuses the same key. Identity is tenant-scoped, so this
+    // is not a conflict — but the foreign account is invisible to it, so the
+    // request is refused without revealing or duplicating the first tenant's
+    // record.
     const foreign = await POST(
       requestFor({
         idempotencyKey: key,
@@ -454,8 +464,13 @@ describe("offline sync on PostgreSQL", () => {
         deviceId: otherDevice.deviceId,
       })
     );
-    expect(foreign.status).toBe(409);
+    expect(foreign.status).toBe(404);
     expect(await prisma.contribution.count({ where: { referenceId: `CON-${key}` } })).toBe(1);
+    expect(
+      await prisma.contribution.count({
+        where: { tenantId: otherTenant.id, referenceId: `CON-${key}` },
+      })
+    ).toBe(0);
   });
 
   it("accepts an identical payload when JSON property order differs", async () => {

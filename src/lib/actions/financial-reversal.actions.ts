@@ -120,7 +120,7 @@ export async function reverseWithdrawal(input: {
           tenantId: ctx.tenantId,
           action: "susu.withdrawal.reverse",
           targetId: original.id,
-          requesterId: ctx.userId,
+          actorId: ctx.userId,
         });
         if (!consumed) throw new Error("APPROVAL_INVALID");
       }
@@ -189,6 +189,7 @@ export async function reverseWithdrawal(input: {
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: original.branchId ?? null,
         action: "susu.withdrawal_reversed",
         entityType: "withdrawal",
         entityId: original.id,
@@ -328,7 +329,7 @@ export async function reverseContribution(input: {
           tenantId: ctx.tenantId,
           action: "susu.contribution.reverse",
           targetId: original.id,
-          requesterId: ctx.userId,
+          actorId: ctx.userId,
         });
         if (!consumed) throw new Error("APPROVAL_INVALID");
       }
@@ -363,6 +364,7 @@ export async function reverseContribution(input: {
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: original.branchId ?? null,
         action: "susu.contribution_reversed",
         entityType: "contribution",
         entityId: original.id,

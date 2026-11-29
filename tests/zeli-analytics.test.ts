@@ -318,7 +318,7 @@ describe("Zeli analytics aggregation", () => {
     expect(Number(directContributions._sum.amount)).toBe(snapshot.totals.contributions);
     expect(directContributions._count).toBe(snapshot.totals.contributionCount);
 
-    const reversed = await prisma.contribution.findUniqueOrThrow({
+    const reversed = await prisma.contribution.findFirstOrThrow({
       where: { referenceId: "AN-CON-REVERSED" },
     });
     expect(reversed.reversedAt).not.toBeNull();

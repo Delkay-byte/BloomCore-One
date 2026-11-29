@@ -1113,7 +1113,9 @@ model Contribution {
   /// financial ordering and period reporting use `collectionDate`, which is the
   /// server posting time and cannot be supplied by the client.
   capturedAt         DateTime?
-  referenceId        String    @unique // Idempotency key - prevents duplicate submissions
+  /// Idempotency key. Unique within a tenant, never across tenants: two
+  /// businesses may legitimately use the same external reference.
+  referenceId        String
   notes              String?
   createdAt          DateTime  @default(now())
   reversedAt         DateTime?
@@ -1135,6 +1137,7 @@ model Contribution {
   @@index([channel])
   @@index([collectorId])
   @@index([receivedById])
+  @@unique([tenantId, referenceId])
   @@index([referenceId])
   @@index([tenantId])
   @@index([branchId])
@@ -1172,7 +1175,16 @@ model Withdrawal {
   remainingBalance Decimal // Balance left after withdrawal
   status           String    @default("completed") // completed | pending | rejected
   authorizedById   String // Admin who authorized
-  referenceId      String    @unique // Idempotency key
+  /// Idempotency key. Unique within a tenant, never across tenants.
+  referenceId      String
+  /// SHA-256 of the canonical posting payload (account, amount, commission,
+  /// branch, request). An identical retry returns the original row; the same
+  /// key with different financial details is rejected.
+  payloadFingerprint String?
+  /// Ids of the FinancialControlPolicy versions that produced this decision.
+  policyVersionIds   String?
+  /// Second-person approval consumed by this posting, when one was required.
+  approvalId         String?
   notes            String?
   createdAt        DateTime  @default(now())
   reversedAt       DateTime?
@@ -1192,6 +1204,7 @@ model Withdrawal {
   acknowledgedById String?
   reasonCode       String?
 
+  @@unique([tenantId, referenceId])
   @@index([accountId])
   @@index([cycleId])
   @@index([createdAt])
@@ -1572,7 +1585,9 @@ model OfflineTransaction {
   deviceId       String
   userId         String
   type           String // "contribution" | "daily_account_draft"
-  idempotencyKey String    @unique // deviceId + UUID — server dedup key
+  /// deviceId + UUID. Unique within a tenant so one business's device key can
+  /// never collide with, or block, another tenant's submission.
+  idempotencyKey String
   payload        String // JSON-encrypted transaction data
   status         String    @default("pending_sync") // pending_sync | syncing | synced | failed
   retryCount     Int       @default(0)
@@ -1590,6 +1605,7 @@ model OfflineTransaction {
 
   tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
 
+  @@unique([tenantId, idempotencyKey])
   @@index([deviceId])
   @@index([userId])
   @@index([idempotencyKey])
@@ -2423,6 +2439,7 @@ model BusinessTenant {
 
   users                        User[]
   locations                    Location[]
+  financialControlPolicies     FinancialControlPolicy[]
   dailyAccounts                DailyAccount[]
   momoTransactions             MomoTransaction[]
   branchAssetBalances          BranchAssetBalance[]
@@ -3646,24 +3663,99 @@ model WithdrawalApproval {
   @@index([tenantId, requestId, status])
 }
 
+/// Maker-checker control for a sensitive financial operation.
+///
+/// One row is the immutable record of one request: who asked, exactly what they
+/// asked for (payloadHash), which policy versions required approval, the branch
+/// that owns the money, and the decision. Approval is consumed exactly once,
+/// inside the same transaction as the financial write.
 model FinancialApproval {
-  id            String    @id @default(cuid())
-  tenantId      String
-  action        String
-  targetType    String
-  targetId      String
-  amountMinor   Int?
-  reason        String
-  requestedBy   String
-  status        String    @default("pending") // pending | approved | rejected | consumed | expired
-  approvedBy    String?
-  exceptionUsed Boolean   @default(false)
-  decidedAt     DateTime?
-  expiresAt     DateTime
-  createdAt     DateTime  @default(now())
+  id               String    @id @default(cuid())
+  tenantId         String
+  action           String
+  targetType       String
+  targetId         String
+  /// Branch that owns the money movement. Bound into the decision.
+  scopeBranchId    String?
+  amountMinor      Int?
+  /// SHA-256 over the canonical operation payload. An approval only posts the
+  /// exact operation that was approved; any material change fails the check.
+  payloadHash      String?
+  /// Canonical JSON of the approved values, for operations whose payload cannot
+  /// be reconstructed from live data (daily-account corrections). The approver
+  /// applies exactly these figures.
+  payloadSnapshot  String?
+  /// JSON array of FinancialControlPolicy ids whose versions produced the
+  /// decision. Keeps the historical answer reconstructable.
+  policyVersionIds String?
+  /// Stable retry identity of the underlying request, when the caller has one.
+  requestKey       String?
+  reason           String
+  requestedBy      String
+  status           String    @default("pending") // pending | approved | rejected | consumed | expired
+  approvedBy       String?
+  exceptionUsed    Boolean   @default(false)
+  /// Set when a single-administrator break-glass exception posted the operation.
+  exceptionReason String?
+  decidedAt        DateTime?
+  consumedAt       DateTime?
+  expiresAt        DateTime
+  createdAt        DateTime  @default(now())
 
   @@index([tenantId, status, createdAt])
   @@index([action, targetId])
+  @@index([tenantId, requestKey])
+}
+
+/// Versioned, effective-dated financial control policy.
+///
+/// Every change inserts a new version row and supersedes the previous one; rows
+/// are never rewritten, so a financial decision can always name the exact policy
+/// version that produced it. Scope is the tenant by default, or one branch, or
+/// one actor (worker, agent, collector).
+///
+/// Precedence is strictest-wins, implemented in
+/// `src/lib/finance/control-policy.ts`: the most restrictive matching rule on
+/// each dimension applies. A branch or actor rule can raise a requirement but
+/// can never relax a stricter business-level rule.
+model FinancialControlPolicy {
+  id                         String   @id @default(cuid())
+  tenantId                   String
+  /// Operation key, e.g. susu.withdrawal | finance.daily_account.correct
+  operation                  String
+  /// tenant | branch | actor
+  scopeType                  String   @default("tenant")
+  /// Location id or user id; null for a tenant-wide rule.
+  scopeId                    String?
+  /// Stable uniqueness helper: "<scopeType>:<scopeId|*>".
+  scopeKey                   String
+  /// routine | elevated | high_value | critical
+  riskCategory               String   @default("routine")
+  version                    Int      @default(1)
+  status                     String   @default("active") // active | superseded | revoked
+  effectiveFrom              DateTime @default(now())
+  effectiveTo                DateTime?
+  /// Integer pesewa. Null means "no rule on this dimension".
+  minAmountPesewa            Int?
+  maxAmountPesewa            Int?
+  dailyCumulativeLimitPesewa Int?
+  requiredApprovals          Int      @default(0)
+  requireStepUp              Boolean  @default(false)
+  /// Explicit break-glass: one administrator may post alone, with a reason,
+  /// fresh authentication, full audit evidence and owner notification. It is
+  /// never presented as two-person approval.
+  allowSingleAdministratorException Boolean @default(false)
+  changeReason               String
+  createdById                String
+  approvedById               String?
+  approvedAt                 DateTime?
+  createdAt                  DateTime @default(now())
+
+  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, operation, scopeKey, version])
+  @@index([tenantId, operation, status, effectiveFrom])
+  @@index([tenantId, scopeType, scopeId])
 }
 
 model AccountEnquiry {

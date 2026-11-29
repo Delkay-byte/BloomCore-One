@@ -13,7 +13,11 @@ export type SecurityOutcome = "success" | "failure" | "blocked" | "error";
 export interface SecurityEvent {
   event: string;
   outcome: SecurityOutcome;
-  actorType?: "user" | "customer" | "platform_admin" | "anonymous";
+  /**
+   * `system` marks an automated decision (a scheduled expiry sweep, a retention
+   * job) that must never be attributed to a person.
+   */
+  actorType?: "user" | "customer" | "platform_admin" | "anonymous" | "system";
   actorId?: string | null;
   tenantId?: string | null;
   ip?: string | null;

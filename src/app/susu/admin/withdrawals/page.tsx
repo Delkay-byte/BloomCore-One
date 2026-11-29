@@ -69,7 +69,9 @@ export default function SusuWithdrawalsPage() {
   const [reverseBusy, setReverseBusy] = useState(false);
   const [reverseError, setReverseError] = useState("");
   const toast = useToast();
-  // Reused across retries so a timed-out withdrawal cannot post twice.
+  // Reused across retries so a timed-out withdrawal cannot post twice. The key
+  // identifies one intended operation: it is discarded when the financial
+  // inputs change, not when a submit fails.
   const withdrawalKeyRef = useRef<string | null>(null);
 
   // Financial draft. It never posts automatically and is cleared only after
@@ -87,6 +89,14 @@ export default function SusuWithdrawalsPage() {
       if (typeof value.searchQuery === "string") setSearchQuery(value.searchQuery);
     },
   });
+
+  // A key identifies one intended operation. If the customer, amount or notes
+  // change, the administrator is asking for something else: the old key must
+  // not be reused, or the server would (correctly) refuse the request as
+  // "already used for a different withdrawal".
+  useEffect(() => {
+    withdrawalKeyRef.current = null;
+  }, [selectedCustomer, withdrawAmount, notes]);
 
   useEffect(() => {
     loadWithdrawals();
@@ -210,7 +220,16 @@ export default function SusuWithdrawalsPage() {
         stepUpToken,
       });
 
-      if (result.success) {
+      if (result.requiresApproval) {
+        // The approval holds this request identity, so the same key would not
+        // post a second withdrawal while the request is pending.
+        setSuccess(
+          "Queued for a second administrator. This withdrawal posts only after a different administrator approves it in Susu → Approvals."
+        );
+        setShowForm(false);
+        await withdrawalDraft.clearDraft();
+        loadWithdrawals();
+      } else if (result.success) {
         withdrawalKeyRef.current = null;
         const data = result.data as { commissionAmount: number; netAmount: number };
         setSuccess(
@@ -224,7 +243,8 @@ export default function SusuWithdrawalsPage() {
         await withdrawalDraft.clearDraft();
         loadWithdrawals();
       } else {
-        withdrawalKeyRef.current = null;
+        // Keep the key: retrying the same intended withdrawal must reunite with
+        // the posting instead of creating a second one.
         setError(result.error || "Failed to process withdrawal");
       }
     } catch (err) { if (handleRedirect(err, setError, "An unexpected error occurred")) return;
