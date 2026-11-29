@@ -44,6 +44,7 @@ export async function cleanDatabase() {
     prisma.messagingTemplate.deleteMany(),
     prisma.tenantMessagingConfig.deleteMany(),
     prisma.customerMessagingPreference.deleteMany(),
+    prisma.customerPrivacyNoticeAcceptance.deleteMany(),
     prisma.customer.deleteMany(),
     prisma.collector.deleteMany(),
     prisma.expense.deleteMany(),

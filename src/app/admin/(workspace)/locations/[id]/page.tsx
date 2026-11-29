@@ -79,7 +79,7 @@ export default function LocationDetailPage() {
           <form action={handleUpdate}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="form-group"><label className="form-label">Location Name *</label><input type="text" name="name" autoComplete="organization" defaultValue={location.name} required /></div>
-              <div className="form-group"><label className="form-label">Location Code *</label><input type="text" name="code" defaultValue={location.code} required /></div>
+              <div className="form-group"><label className="form-label">Location Code</label><input type="text" value={location.code} readOnly disabled aria-readonly="true" /><p className="mt-1 text-xs text-slate-500">Codes are generated automatically and cannot be changed.</p></div>
               <div className="form-group"><label className="form-label">Address</label><input type="text" name="address" autoComplete="street-address" defaultValue={location.address || ""} /></div>
               <div className="form-group"><label className="form-label">Contact Phone</label><input type="tel" name="contactPhone" autoComplete="tel" defaultValue={location.contactPhone || ""} /></div>
               <div className="form-group md:col-span-2"><label className="form-label">Description</label><textarea name="description" rows={2} defaultValue={location.description || ""} /></div>

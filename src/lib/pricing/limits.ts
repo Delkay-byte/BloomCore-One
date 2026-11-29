@@ -26,7 +26,22 @@ export async function packageLimitFor(
   current: number;
   suspended: boolean;
   pendingPayment?: boolean;
+  exempt?: boolean;
 }> {
+  // Internal testing/demonstration tenants are not measured against a paid
+  // package. Their exemption is server-side and tenant-scoped.
+  const tenant = await db.businessTenant.findUnique({
+    where: { id: tenantId },
+    select: { subscriptionExempt: true },
+  });
+  if (tenant?.subscriptionExempt) {
+    const current =
+      kind === "locations"
+        ? await db.location.count({ where: { tenantId, status: "active" } })
+        : await db.user.count({ where: { tenantId, role: "worker", status: "active" } });
+    return { limit: null, current, suspended: false, exempt: true };
+  }
+
   const awaitingPayment = await db.zeliSubscription.findFirst({
     where: { tenantId, status: { in: ["pending_payment", "pending"] } },
     select: { id: true },

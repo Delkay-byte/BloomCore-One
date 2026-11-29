@@ -50,7 +50,6 @@ export default function LocationsPage() {
 
     const raw = {
       name: (formData.get("name") as string)?.trim(),
-      code: (formData.get("code") as string)?.trim().toUpperCase(),
       description: (formData.get("description") as string)?.trim() || undefined,
       address: (formData.get("address") as string)?.trim() || undefined,
       contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
@@ -64,7 +63,15 @@ export default function LocationsPage() {
 
     try {
       const result = await createLocation(formData);
-      if (result.success) { setSuccess("Location created successfully"); setShowForm(false); await createDraft.clearDraft(); loadLocations(); }
+      if (result.success) {
+        const code = (result.data as { code?: string } | undefined)?.code;
+        setSuccess(
+          code ? `Location created successfully. Location code: ${code}` : "Location created successfully"
+        );
+        setShowForm(false);
+        await createDraft.clearDraft();
+        loadLocations();
+      }
       else setError(result.error || "Failed to create location");
     } catch (err) { if (handleRedirect(err, setError, "An unexpected error occurred")) return; }
     finally { setSubmitting(false); }
@@ -117,26 +124,33 @@ export default function LocationsPage() {
           <form ref={createFormRef} action={handleCreate}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="form-group">
-                <label className="form-label">Location Name *</label>
-                <input type="text" name="name" autoComplete="organization" placeholder="e.g. BIK Prestige - Accra Central" required />
+                <label className="form-label" htmlFor="location-name">Location Name *</label>
+                <input id="location-name" type="text" name="name" autoComplete="organization" placeholder="e.g. BIK Prestige - Accra Central" required />
                 {formErrors.name && <p className="error-text">{formErrors.name}</p>}
               </div>
               <div className="form-group">
-                <label className="form-label">Location Code *</label>
-                <input type="text" name="code" autoComplete="off" placeholder="e.g. ACC-001" required />
-                {formErrors.code && <p className="error-text">{formErrors.code}</p>}
-                <p className="form-hint">Unique code. Letters, numbers, hyphens only.</p>
+                <label className="form-label" htmlFor="location-code">Location Code</label>
+                <input
+                  id="location-code"
+                  type="text"
+                  value="Generated automatically"
+                  readOnly
+                  disabled
+                  aria-readonly="true"
+                  aria-describedby="location-code-hint"
+                />
+                <p id="location-code-hint" className="form-hint">A unique, human-readable code is assigned when the location is created.</p>
               </div>
               <div className="form-group">
-                <label className="form-label">Address</label>
-                <input type="text" name="address" autoComplete="street-address" placeholder="Street address" />
+                <label className="form-label" htmlFor="location-address">Address</label>
+                <input id="location-address" type="text" name="address" autoComplete="street-address" placeholder="Street address" />
               </div>
               <div className="form-group">
-                <label className="form-label">Contact Phone</label>
-                <input type="tel" name="contactPhone" autoComplete="tel" placeholder="+233 XX XXX XXXX" />
+                <label className="form-label" htmlFor="location-phone">Contact Phone</label>
+                <input id="location-phone" type="tel" name="contactPhone" autoComplete="tel" placeholder="+233 XX XXX XXXX" />
               </div>
               <div className="form-group md:col-span-2">
-                <label className="form-label">Description</label>
+                <label className="form-label" htmlFor="description">Description</label>
                 <textarea id="description" name="description" rows={2} placeholder="Brief description" />
               </div>
             </div>

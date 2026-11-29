@@ -21,7 +21,9 @@ export type BranchScope =
   | { kind: "all" }
   | { kind: "limited"; branchIds: string[]; roles: string[] };
 
-export async function resolveBranchScope(ctx: TenantContext): Promise<BranchScope> {
+export async function resolveBranchScope(
+  ctx: Pick<TenantContext, "tenantId" | "userId" | "role">
+): Promise<BranchScope> {
   if (ctx.role === "admin") {
     const memberships = await db.branchMembership.findMany({
       where: {

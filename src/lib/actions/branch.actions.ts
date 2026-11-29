@@ -9,6 +9,7 @@ import { validatePasswordPolicy } from "@/lib/security/password-policy";
 import { issueEmailVerification } from "@/lib/security/account-tokens";
 import { locationSchema } from "@/lib/validations";
 import { checkPackageLimit } from "@/lib/pricing/limits";
+import { generateUniqueLocationCode, isUniqueConstraintError } from "@/lib/location-code";
 import { revalidatePath } from "next/cache";
 
 export interface ActionResponse {
@@ -42,7 +43,6 @@ export async function createBranch(formData: FormData): Promise<ActionResponse> 
   const ctx = await requireCompanyAdmin();
   const raw = {
     name: (formData.get("name") as string)?.trim(),
-    code: (formData.get("code") as string)?.trim().toUpperCase(),
     description: (formData.get("description") as string)?.trim() || undefined,
     address: (formData.get("address") as string)?.trim() || undefined,
     contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
@@ -50,15 +50,30 @@ export async function createBranch(formData: FormData): Promise<ActionResponse> 
   };
   const parsed = locationSchema.safeParse(raw);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
-  const existing = await db.location.findFirst({
-    where: { tenantId: ctx.tenantId, code: parsed.data.code },
-  });
-  if (existing) return { success: false, error: "A branch with this code already exists" };
   const limit = await checkPackageLimit(ctx.tenantId, "locations");
   if (!limit.allowed) return { success: false, error: limit.message ?? "Package limit reached" };
-  const branch = await db.location.create({
-    data: { ...parsed.data, tenantId: ctx.tenantId },
-  });
+
+  let branch: Awaited<ReturnType<typeof db.location.create>> | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const code = await generateUniqueLocationCode(async (candidate) =>
+      Boolean(
+        await db.location.findFirst({
+          where: { tenantId: ctx.tenantId, code: candidate },
+          select: { id: true },
+        })
+      )
+    );
+    try {
+      branch = await db.location.create({
+        data: { ...parsed.data, code, tenantId: ctx.tenantId },
+      });
+      break;
+    } catch (error) {
+      if (isUniqueConstraintError(error) && attempt < 5) continue;
+      throw error;
+    }
+  }
+  if (!branch) return { success: false, error: "Unable to allocate a unique branch code. Please try again." };
   await createAuditLog({
     userId: ctx.userId,
     tenantId: ctx.tenantId,
@@ -82,7 +97,6 @@ export async function updateBranch(
   }
   const raw = {
     name: (formData.get("name") as string)?.trim(),
-    code: (formData.get("code") as string)?.trim().toUpperCase(),
     description: (formData.get("description") as string)?.trim() || undefined,
     address: (formData.get("address") as string)?.trim() || undefined,
     contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
@@ -90,10 +104,7 @@ export async function updateBranch(
   };
   const parsed = locationSchema.safeParse(raw);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
-  const duplicate = await db.location.findFirst({
-    where: { tenantId: ctx.tenantId, code: parsed.data.code, id: { not: branchId } },
-  });
-  if (duplicate) return { success: false, error: "A branch with this code already exists" };
+  // The branch code is immutable, so historical references stay valid.
   const branch = await db.location.update({ where: { id: branchId }, data: parsed.data });
   await createAuditLog({
     userId: ctx.userId,
@@ -101,7 +112,7 @@ export async function updateBranch(
     action: "branch.updated",
     entityType: "location",
     entityId: branchId,
-    details: { name: branch.name, status: branch.status },
+    details: { name: branch.name, code: branch.code, status: branch.status },
   });
   revalidatePath("/susu/admin/branches");
   return { success: true, data: branch };

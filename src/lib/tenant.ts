@@ -302,6 +302,14 @@ export async function enforcePaidOperations(
   tenantId: string,
   target = "/admin/billing?payment=required"
 ): Promise<void> {
+  // A platform-granted exemption is checked before any subscription row. It is
+  // tenant-scoped and never inferred from an email domain or session.
+  const exempt = await db.businessTenant.findUnique({
+    where: { id: tenantId },
+    select: { subscriptionExempt: true },
+  });
+  if (exempt?.subscriptionExempt) return;
+
   const active = await db.zeliSubscription.findFirst({
     where: {
       tenantId,

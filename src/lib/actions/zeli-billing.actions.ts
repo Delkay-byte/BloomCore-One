@@ -17,6 +17,7 @@ import {
 } from "@/lib/payments/zeli-subscriptions";
 import { customerPaymentMessage } from "@/lib/payments/live-readiness";
 import type { MobileMoneyProvider } from "@/lib/payments/paystack";
+import { isSubscriptionExempt } from "@/lib/billing/exemption";
 
 export interface BillingActionResponse<T = unknown> {
   success: boolean;
@@ -43,6 +44,9 @@ export async function startZeliMobileMoneyCheckout(input: {
   try {
     await assertZeliAvailable();
     const ctx = await requireTenantAdmin();
+    if (await isSubscriptionExempt(ctx.tenantId)) {
+      return { success: false, error: "This account is subscription-exempt. No payment is required." };
+    }
     const code = String(input?.planCode ?? "").trim();
     if (!/^[a-z0-9][a-z0-9_-]{2,60}$/i.test(code)) {
       return { success: false, error: "Choose a valid package." };
@@ -103,6 +107,9 @@ export async function startZeliCheckout(
   try {
     await assertZeliAvailable();
     const ctx = await requireTenantAdmin();
+    if (await isSubscriptionExempt(ctx.tenantId)) {
+      return { success: false, error: "This account is subscription-exempt. No payment is required." };
+    }
     const code = String(planCode ?? "").trim();
     if (!/^[a-z0-9][a-z0-9_-]{2,60}$/i.test(code)) {
       return { success: false, error: "Choose a valid package." };

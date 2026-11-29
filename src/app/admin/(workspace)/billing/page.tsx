@@ -16,7 +16,10 @@ export default async function BillingPage({
   const [overview, params] = await Promise.all([getBillingOverview(), searchParams]);
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-      <BillingClient overview={overview} paymentRequired={params.payment === "required"} />
+      <BillingClient
+        overview={overview}
+        paymentRequired={params.payment === "required" && !overview.exemption.active}
+      />
     </div>
   );
 }

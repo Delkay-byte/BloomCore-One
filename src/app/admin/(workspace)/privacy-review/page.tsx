@@ -1,36 +1,28 @@
-import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getAdminSession } from "@/lib/auth";
 import PrivacyReviewClient from "@/components/PrivacyReviewClient";
 import NoticePublisher from "@/components/NoticePublisher";
 import { getRiskOrganisationConfig } from "@/lib/risk-intelligence/organisation-profile";
+import { hasActivePrivacyAccess } from "@/lib/risk-intelligence/privacy-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function PrivacyReviewPage() {
   const session = await getAdminSession();
+  // A direct URL gets the same answer as the hidden navigation. Never render a
+  // permission-denied workspace: ordinary owners are simply sent home, while an
+  // authorised reviewer continues into the page.
+  if (!(await hasActivePrivacyAccess(session?.userId))) {
+    redirect("/admin/dashboard");
+  }
   const grant = session?.userId
     ? await db.riskPrivacyAccess.findFirst({
         where: { userId: session.userId, active: true },
         select: { role: true },
       })
     : null;
-
-  if (!grant) {
-    return (
-      <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-        <h1 className="text-base font-bold text-slate-900">Privacy review</h1>
-        <p className="mt-2 text-sm text-slate-600">
-          This area is restricted to an authorised privacy administrator or reviewer.
-          Your account does not have that grant. A platform administrator can grant it
-          from Platform → Risk access; no DPO appointment is required.
-        </p>
-        <Link className="btn btn-secondary btn-sm mt-4" href="/admin/anomalies">
-          Return to workspace
-        </Link>
-      </section>
-    );
-  }
+  if (!grant) redirect("/admin/dashboard");
 
   const [
     cases,

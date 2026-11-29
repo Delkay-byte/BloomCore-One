@@ -27,6 +27,7 @@ import {
 } from "@/lib/session-issuance";
 import { loginSchema } from "@/lib/validations";
 import { createAuditLog } from "@/lib/audit";
+import { tenantRequiresFirstPayment } from "@/lib/billing/exemption";
 import { recordSecurityEvent } from "@/lib/security/events";
 import { resolveEffectiveNotice } from "@/lib/risk-intelligence/notice-resolution";
 import { getTenantContext } from "@/lib/tenant";
@@ -1331,26 +1332,14 @@ export async function adminLogin(
   let redirectTo = payload.forcePasswordReset
     ? "/admin/first-login"
     : "/admin/dashboard";
-  if (!payload.forcePasswordReset && user.tenantId) {
-    const [active, awaitingPayment] = await Promise.all([
-      db.zeliSubscription.findFirst({
-        where: {
-          tenantId: user.tenantId,
-          status: { in: ["active", "grace_period"] },
-        },
-        select: { id: true },
-      }),
-      db.zeliSubscription.findFirst({
-        where: {
-          tenantId: user.tenantId,
-          status: { in: ["pending_payment", "pending"] },
-        },
-        select: { id: true },
-      }),
-    ]);
-    if (!active && awaitingPayment) {
-      redirectTo = "/admin/billing?payment=required";
-    }
+  // A platform-granted exemption is resolved here too, so an internal
+  // testing/demonstration account is not sent to Billing on every sign-in.
+  if (
+    !payload.forcePasswordReset &&
+    user.tenantId &&
+    (await tenantRequiresFirstPayment(user.tenantId))
+  ) {
+    redirectTo = "/admin/billing?payment=required";
   }
 
   return {

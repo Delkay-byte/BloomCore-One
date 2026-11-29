@@ -22,6 +22,7 @@ import CediAmount from "@/components/CediAmount";
 import SecurityAlertsCard from "@/components/security/SecurityAlertsCard";
 import { PageHeader, StatCard } from "@/components/ui/DataDisplay";
 import NotificationFeed from "@/components/notifications/NotificationFeed";
+import AgreementNoticeCard from "@/components/agreements/AgreementNoticeCard";
 
 interface MoMoStats {
   totalActiveLocations: number;
@@ -173,6 +174,8 @@ export default function AdminDashboardPage() {
         title={`${getGreeting()}, ${userName}`}
         description="Overview of all modules in your business."
       />
+
+      <AgreementNoticeCard />
 
       {/* What needs attention today — only when there is something to act on. */}
       {needsAttention.length > 0 && (

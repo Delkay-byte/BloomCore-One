@@ -12,6 +12,7 @@ import {
   renderPublicPrivacyAddendum,
 } from "@/lib/risk-intelligence/legal-instruments";
 import { getRiskOrganisationConfig } from "@/lib/risk-intelligence/organisation-profile";
+import { CUSTOMER_PRIVACY_NOTICE } from "@/lib/legal/customer-privacy-notice";
 
 export const metadata = pageMetadata({
   path: "/privacy",
@@ -44,6 +45,11 @@ export default async function PrivacyPage() {
 
       <Section tone="white">
         <div className="max-w-3xl space-y-8">
+          <p className="text-sm text-slate-500">
+            Notice version {CUSTOMER_PRIVACY_NOTICE.version}. A customer who confirms
+            receipt of this version is recorded against that exact version; a later
+            version requires a fresh confirmation.
+          </p>
           <div className="space-y-3 text-base leading-relaxed text-ink">
             <h2 className="text-xl font-semibold text-ink-deep">Who is responsible</h2>
             <p>
