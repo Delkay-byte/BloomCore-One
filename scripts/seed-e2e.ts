@@ -535,7 +535,7 @@ async function main() {
   // Two tenants that differ only in the platform-granted subscription exemption.
   // Both carry a stale `pending_payment` row, so the sign-in redirect proves which
   // rule wins rather than relying on an absent subscription.
-  const plan = await prisma.zeliPlan.create({
+  const correctivePlan = await prisma.zeliPlan.create({
     data: {
       id: "e2e-plan",
       code: "e2e-plan",
@@ -569,7 +569,7 @@ async function main() {
   await prisma.zeliSubscription.create({
     data: {
       tenantId: tenantD.id,
-      planId: plan.id,
+      planId: correctivePlan.id,
       status: "pending_payment",
       providerReference: "ZELI-E2E-D-PENDING",
       amount: 169,
@@ -592,7 +592,7 @@ async function main() {
   await prisma.zeliSubscription.create({
     data: {
       tenantId: tenantE.id,
-      planId: plan.id,
+      planId: correctivePlan.id,
       status: "pending_payment",
       providerReference: "ZELI-E2E-E-PENDING",
       amount: 169,

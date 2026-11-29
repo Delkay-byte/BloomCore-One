@@ -18,7 +18,7 @@ import {
   REQUIRED_AGREEMENT_TYPES,
 } from "@/lib/risk-intelligence/agreements";
 import { CUSTOMER_PRIVACY_NOTICE } from "@/lib/legal/customer-privacy-notice";
-import { resolveBranchScope } from "@/lib/branch";
+import { resolveUserBranchScope } from "@/lib/branch";
 
 export type AgreementNoticeStatus = "action_required" | "pending" | "current";
 
@@ -170,11 +170,11 @@ export async function getMyAgreementNotices(): Promise<AgreementNotice[]> {
     // agreement workspace is closed to them. Showing an owner notice here
     // would send them to a page that redirects away, so only a company-wide
     // administrator receives the business-agreement strip.
-    const scope = await resolveBranchScope({
-      tenantId: admin.tenantId,
-      userId: admin.userId,
-      role: admin.role,
-    });
+    const scope = await resolveUserBranchScope(
+      admin.tenantId,
+      admin.userId,
+      admin.role
+    );
     if (scope.kind === "all") return ownerNotices(admin.tenantId);
     return [];
   }

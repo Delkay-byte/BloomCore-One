@@ -81,8 +81,10 @@ function result(
  * Every ordinary business must hold a confirmed package. There is no
  * grandfathering: a business with no subscription rows is treated exactly like
  * a newly provisioned PENDING_PAYMENT business and is sent to Billing & Plan.
- * Only an owner-designated demonstration tenant is exempt, and that exemption
- * is matched on the immutable canonical tenant code, never on a display name.
+ * A tenant is exempt in one of two ways: it is owner-designated as a
+ * demonstration tenant (matched on the immutable canonical tenant code, never
+ * on a display name), or a platform administrator has granted it an exemption
+ * that is recorded on the tenant row itself.
  */
 export async function resolveSubscriptionAccess(
   tenantId: string,
@@ -91,7 +93,7 @@ export async function resolveSubscriptionAccess(
   const [tenant, subscriptions] = await Promise.all([
     db.businessTenant.findUnique({
       where: { id: tenantId },
-      select: { status: true, code: true },
+      select: { status: true, code: true, subscriptionExempt: true },
     }),
     db.zeliSubscription.findMany({
       where: { tenantId },
@@ -111,6 +113,22 @@ export async function resolveSubscriptionAccess(
       headline: "Business workspace unavailable",
       detail:
         "This business workspace is not open for operations. Contact your platform administrator.",
+    });
+  }
+
+  // An exemption granted through the platform console. It is a tenant-scoped
+  // database property carrying its kind, administrative reason, granting
+  // operator and timestamp, so it does not depend on deployment configuration
+  // and is visible on the tenant record and in the platform audit log. It
+  // grants nothing beyond subscription gating: authentication, MFA, roles,
+  // branch scope and every financial control still apply.
+  if (tenant.subscriptionExempt) {
+    return result("demo_exempt", {
+      operable: true,
+      billingRequired: false,
+      headline: "Internal testing workspace",
+      detail:
+        "Subscription fees are waived for this account by a platform administrator. Operations, package limits and access rules are otherwise unchanged.",
     });
   }
 
