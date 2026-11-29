@@ -101,6 +101,7 @@ function date(value: string | null) {
 }
 
 function statusLabel(overview: BillingOverview) {
+  if (overview.exemption.active) return "Internal testing — exempt";
   switch (overview.lifecycle) {
     case "pending_payment":
       return "Payment required";
@@ -747,6 +748,13 @@ export default function BillingClient({
         </Link>
       </header>
 
+      {overview.exemption.active && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <strong className="font-semibold">Subscription fees are waived for this internal testing account.</strong>{" "}
+          Operations, package limits and Zeli remain fully available without a payment. No customer payment record has been created.
+        </div>
+      )}
+
       {paymentRequired && (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <strong className="font-semibold">{paymentCopy.title}</strong>{" "}
@@ -770,7 +778,11 @@ export default function BillingClient({
           <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Current package</p>
           <p className="mt-2 text-lg font-semibold text-slate-900">{overview.plan?.name ?? "None yet"}</p>
           <p className="mt-1 text-sm text-slate-600">
-            {overview.plan ? (overview.billingTerm === "annual" ? "Annual billing" : "Monthly billing") : "Choose below"}
+            {overview.exemption.active
+              ? "No package required"
+              : overview.plan
+                ? overview.billingTerm === "annual" ? "Annual billing" : "Monthly billing"
+                : "Choose below"}
           </p>
         </div>
         <div className="card bg-white p-5">

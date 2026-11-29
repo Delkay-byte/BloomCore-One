@@ -3,6 +3,7 @@ import { requireTenantAdmin } from "@/lib/tenant";
 import { isCompanyWideAdmin } from "@/lib/branch";
 import { evaluateZeliAccess, getZeliEntitlement } from "@/lib/zeli/entitlements";
 import { getZeliAvailability } from "@/lib/zeli/availability";
+import { hasActivePrivacyAccess } from "@/lib/risk-intelligence/privacy-access";
 import AdminWorkspaceShell from "@/components/AdminWorkspaceShell";
 
 /**
@@ -22,9 +23,10 @@ export default async function AdminLayout({
   // company-wide workspace (billing, settings, platform-wide data) is closed
   // to them; they work through /susu/admin with branch scope enforced.
   if (!(await isCompanyWideAdmin(ctx))) redirect("/susu/admin/branches");
-  const [entitlement, availability] = await Promise.all([
+  const [entitlement, availability, privacyReview] = await Promise.all([
     getZeliEntitlement(ctx.tenantId),
     getZeliAvailability(),
+    hasActivePrivacyAccess(ctx.userId),
   ]);
   const analytics = evaluateZeliAccess({ role: ctx.role, entitlement });
 
@@ -35,6 +37,7 @@ export default async function AdminLayout({
       susuEnabled={ctx.susuEnabled}
       analytics={Boolean(analytics?.allowed)}
       zeliEnabled={availability.enabled}
+      privacyReview={privacyReview}
     >
       {children}
     </AdminWorkspaceShell>

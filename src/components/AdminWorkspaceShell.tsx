@@ -17,6 +17,7 @@ export default function AdminWorkspaceShell({
   susuEnabled,
   analytics,
   zeliEnabled,
+  privacyReview,
 }: {
   children: React.ReactNode;
   tenantName: string | null;
@@ -24,6 +25,7 @@ export default function AdminWorkspaceShell({
   susuEnabled: boolean;
   analytics: boolean;
   zeliEnabled: boolean;
+  privacyReview: boolean;
 }) {
   function visibleSections(): NavSection[] {
     return navSections
@@ -37,7 +39,8 @@ export default function AdminWorkspaceShell({
         items: section.items.filter(
           (item) =>
             (item.href !== "/admin/zeli-analytics" || analytics) &&
-            (item.href !== "/zeli" || zeliEnabled)
+            (item.href !== "/zeli" || zeliEnabled) &&
+            (item.href !== "/admin/privacy-review" || privacyReview)
         ),
       }))
       .filter((section) => section.items.length > 0);

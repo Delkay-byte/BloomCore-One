@@ -128,6 +128,12 @@ export default async function PlatformTenantDetailPage({
           momoEnabled: tenant.momoEnabled,
           susuEnabled: tenant.susuEnabled,
           status: tenant.status,
+          subscriptionExempt: tenant.subscriptionExempt,
+          subscriptionExemptionKind: tenant.subscriptionExemptionKind,
+          subscriptionExemptionReason: tenant.subscriptionExemptionReason,
+          subscriptionExemptionGrantedAt:
+            tenant.subscriptionExemptionGrantedAt?.toISOString() ?? null,
+          subscriptionExemptionGrantedBy: tenant.subscriptionExemptionGrantedBy,
         }}
         primaryAdmin={primaryAdmin ? { id: primaryAdmin.id, email: primaryAdmin.email } : null}
       />

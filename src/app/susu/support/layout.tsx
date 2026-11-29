@@ -3,6 +3,7 @@ import AdminWorkspaceShell from "@/components/AdminWorkspaceShell";
 import { requireSupportIdentity } from "@/lib/support-access";
 import { evaluateZeliAccess, getZeliEntitlement } from "@/lib/zeli/entitlements";
 import { getZeliAvailability } from "@/lib/zeli/availability";
+import { hasActivePrivacyAccess } from "@/lib/risk-intelligence/privacy-access";
 
 export const dynamic = "force-dynamic";
 
@@ -20,9 +21,10 @@ export default async function SusuSupportLayout({
   const ctx = await requireSupportIdentity();
 
   if (ctx.role === "admin") {
-    const [entitlement, availability] = await Promise.all([
+    const [entitlement, availability, privacyReview] = await Promise.all([
       getZeliEntitlement(ctx.tenantId),
       getZeliAvailability(),
+      hasActivePrivacyAccess(ctx.userId),
     ]);
     const analytics = evaluateZeliAccess({ role: ctx.role, entitlement });
     return (
@@ -32,6 +34,7 @@ export default async function SusuSupportLayout({
         susuEnabled={ctx.susuEnabled}
         analytics={Boolean(analytics?.allowed)}
         zeliEnabled={availability.enabled}
+        privacyReview={privacyReview}
       >
         {children}
       </AdminWorkspaceShell>

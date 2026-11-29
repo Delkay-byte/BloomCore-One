@@ -93,10 +93,9 @@ export default async function SusuBranchesPage() {
               Name
               <input name="name" required className="form-input mt-1 w-full" />
             </label>
-            <label className="block text-sm">
-              Code
-              <input name="code" required className="form-input mt-1 w-full" />
-            </label>
+            <p className="text-xs text-slate-500">
+              A unique branch code is generated automatically.
+            </p>
             <label className="block text-sm">
               Address
               <input name="address" className="form-input mt-1 w-full" />

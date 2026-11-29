@@ -307,8 +307,10 @@ async function main() {
       id: "e2e-collector",
       tenantId: tenantA.id,
       userId: collectorUser.id,
-      branchId: locationA.id,
       status: "active",
+      // The tenant has one branch. Without this, contribution recording refuses
+      // the collection and asks for a branch the collector cannot choose.
+      branchId: locationA.id,
     },
   });
   await prisma.collector.create({
@@ -526,6 +528,125 @@ async function main() {
       fullName: "E2E Platform Operator",
       passwordHash,
       status: "active",
+    },
+  });
+
+  // --- Corrective-fix fixtures -------------------------------------------------
+  // Two tenants that differ only in the platform-granted subscription exemption.
+  // Both carry a stale `pending_payment` row, so the sign-in redirect proves which
+  // rule wins rather than relying on an absent subscription.
+  const correctivePlan = await prisma.zeliPlan.create({
+    data: {
+      id: "e2e-plan",
+      code: "e2e-plan",
+      name: "E2E Package",
+      billingInterval: "month",
+      price: 169,
+      currency: "GHS",
+      usageAllowance: 10,
+      status: "active",
+      isPublic: true,
+    },
+  });
+
+  const tenantD = await prisma.businessTenant.create({
+    data: {
+      id: "e2e-tenant-d",
+      code: "E2E-D",
+      name: "E2E Bloom Business D (internal testing)",
+      status: "ACTIVE",
+      onboardingStatus: "COMPLETED",
+      momoEnabled: true,
+      susuEnabled: true,
+      // Recorded exactly as the Platform console records a real grant.
+      subscriptionExempt: true,
+      subscriptionExemptionKind: "internal_testing",
+      subscriptionExemptionReason: "E2E fixture: internal testing account",
+      subscriptionExemptionGrantedAt: now,
+      subscriptionExemptionGrantedBy: "e2e-platform-admin",
+    },
+  });
+  await prisma.zeliSubscription.create({
+    data: {
+      tenantId: tenantD.id,
+      planId: correctivePlan.id,
+      status: "pending_payment",
+      providerReference: "ZELI-E2E-D-PENDING",
+      amount: 169,
+      currency: "GHS",
+      periodStart: now,
+    },
+  });
+
+  const tenantE = await prisma.businessTenant.create({
+    data: {
+      id: "e2e-tenant-e",
+      code: "E2E-E",
+      name: "E2E Bloom Business E (unpaid)",
+      status: "ACTIVE",
+      onboardingStatus: "COMPLETED",
+      momoEnabled: true,
+      susuEnabled: true,
+    },
+  });
+  await prisma.zeliSubscription.create({
+    data: {
+      tenantId: tenantE.id,
+      planId: correctivePlan.id,
+      status: "pending_payment",
+      providerReference: "ZELI-E2E-E-PENDING",
+      amount: 169,
+      currency: "GHS",
+      periodStart: now,
+    },
+  });
+
+  await prisma.user.createMany({
+    data: [
+      {
+        id: "e2e-user-d",
+        tenantId: tenantD.id,
+        email: "e2e-admin-d@test.local",
+        fullName: "E2E Admin D",
+        role: "admin",
+        status: "active",
+        passwordHash,
+        momoEnabled: true,
+        susuEnabled: true,
+      },
+      {
+        id: "e2e-user-e",
+        tenantId: tenantE.id,
+        email: "e2e-admin-e@test.local",
+        fullName: "E2E Admin E",
+        role: "admin",
+        status: "active",
+        passwordHash,
+        momoEnabled: true,
+        susuEnabled: true,
+      },
+      {
+        // An ordinary tenant owner who also holds an explicit privacy grant. The
+        // grant is the only thing that opens the workspace.
+        id: "e2e-privacy-user",
+        tenantId: tenantA.id,
+        email: "e2e-privacy@test.local",
+        fullName: "E2E Privacy Reviewer",
+        role: "admin",
+        status: "active",
+        passwordHash,
+        momoEnabled: true,
+        susuEnabled: true,
+      },
+    ],
+  });
+  await prisma.riskPrivacyAccess.create({
+    data: {
+      userId: "e2e-privacy-user",
+      role: "privacy_reviewer",
+      grantedById: "e2e-platform-admin",
+      reason: "E2E fixture: authorised privacy reviewer",
+      active: true,
     },
   });
 

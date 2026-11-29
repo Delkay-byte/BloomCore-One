@@ -33,6 +33,10 @@ import {
 } from "@/lib/payments/checkout-url";
 import { supportedCheckoutChannels } from "@/lib/payments/checkout-channels";
 import { renewalNoticeFor } from "@/lib/pricing/catalogue";
+import {
+  loadSubscriptionExemption,
+  type SubscriptionExemption,
+} from "@/lib/billing/exemption";
 
 /**
  * Business owner subscription and billing.
@@ -110,6 +114,8 @@ export interface BillingOverview {
    * this boolean so key mode and local test configuration are never exposed.
    */
   paymentsAvailable: boolean;
+  /** Platform-granted waiver for the internal testing/demonstration account. */
+  exemption: SubscriptionExemption;
   /** Reference of the pending payment the owner is about to authorise. */
   payableReference: string | null;
   /**
@@ -153,7 +159,7 @@ export interface BillingOverview {
 
 export async function getBillingOverview(): Promise<BillingOverview> {
   const ctx = await requireTenantAdmin();
-  const [subscriptions, founding, locations, staff, zeli, plans] = await Promise.all([
+  const [subscriptions, founding, locations, staff, zeli, plans, exemption] = await Promise.all([
     db.zeliSubscription.findMany({
       where: { tenantId: ctx.tenantId },
       orderBy: { createdAt: "desc" },
@@ -179,6 +185,7 @@ export async function getBillingOverview(): Promise<BillingOverview> {
         supportLevel: true,
       },
     }),
+    loadSubscriptionExemption(ctx.tenantId),
   ]);
 
   const current =
@@ -226,7 +233,12 @@ export async function getBillingOverview(): Promise<BillingOverview> {
     }
   }
 
-  const payable = current && ["pending_payment", "pending"].includes(current.status) ? current : null;
+  // An exempt account is operational and is never asked to settle a package.
+  // Historical subscription rows remain readable; they simply do not gate it.
+  const payable =
+    !exemption.active && current && ["pending_payment", "pending"].includes(current.status)
+      ? current
+      : null;
   const scheduledPlan = current?.scheduledPlanCode
     ? plans.find((row) => row.code === current.scheduledPlanCode)
     : undefined;
@@ -279,8 +291,8 @@ export async function getBillingOverview(): Promise<BillingOverview> {
           supportLevel: plan.supportLevel,
         }
       : null,
-    status: current?.status ?? "none",
-    lifecycle,
+    status: exemption.active ? "exempt" : current?.status ?? "none",
+    lifecycle: exemption.active ? "active" : lifecycle,
     billingTerm: current?.billingTerm === "annual" ? "annual" : "monthly",
     periodStart: current?.periodStart?.toISOString() ?? null,
     periodEnd: current?.periodEnd?.toISOString() ?? null,
@@ -318,8 +330,10 @@ export async function getBillingOverview(): Promise<BillingOverview> {
     // key must pass the same readiness decision as the charge path. No key
     // mode, guard reason or allowlist detail is serialized to the browser.
     paymentsAvailable:
+      !exemption.active &&
       paystackReadyForCheckout() &&
       (readiness.enabled || readiness.keyMode === "test"),
+    exemption,
     payableReference: payable?.providerReference ?? null,
     payableAction,
     checkoutChannels: supportedCheckoutChannels(
@@ -378,6 +392,13 @@ export async function startBillingPaymentAction(input:
   | { planCode: string; method: "mobile_money"; phone: string; provider: MobileMoneyProvider }
 ): Promise<BillingPaymentResult> {
   const ctx = await requireTenantAdmin();
+  if (await loadSubscriptionExemption(ctx.tenantId).then((row) => row.active)) {
+    return {
+      ok: false,
+      error: "This account is subscription-exempt. No payment is required.",
+      state: "closed",
+    };
+  }
   try {
     if ("subscriptionId" in input) {
       const result = await payProvisionedSubscription(ctx, input.subscriptionId, input as never);
