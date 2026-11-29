@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import AgreementNoticeCard from "@/components/agreements/AgreementNoticeCard";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
@@ -101,6 +102,8 @@ export default function WorkerDashboardClient({
         </p>
         <p className="mt-2 text-sm italic text-emerald-700">&ldquo;{quote}&rdquo;</p>
       </section>
+
+      <AgreementNoticeCard />
 
       {error && (
         <Notice type="error" className="text-sm" message={error}>

@@ -34,6 +34,7 @@ export const PLATFORM_AUDIT_ACTIONS = {
   TENANT_ARCHIVED: "tenant.archived",
   TENANT_PROFILE_UPDATED: "tenant.profile_updated",
   TENANT_MODULES_CHANGED: "tenant.modules_changed",
+  TENANT_SUBSCRIPTION_EXEMPTION_CHANGED: "tenant.subscription_exemption_changed",
   TENANT_ADMIN_PROVISIONED: "tenant.admin_provisioned",
   TENANT_ADMIN_RECOVERY_INITIATED: "tenant.admin_recovery_initiated",
   TENANT_ONBOARDING_UPDATED: "tenant.onboarding_updated",

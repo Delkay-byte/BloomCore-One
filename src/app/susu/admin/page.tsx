@@ -8,6 +8,7 @@ import { useRedirectHandler } from "@/hooks/useRedirectHandler";
 import { getSusuDashboardStats, getAdminCollectorBreakdown } from "@/lib/actions/susu-dashboard.actions";
 import CediAmount from "@/components/CediAmount";
 import InfoTooltip from "@/components/InfoTooltip";
+import AgreementNoticeCard from "@/components/agreements/AgreementNoticeCard";
 
 interface DashboardStats {
   activeCustomers: number;
@@ -94,6 +95,10 @@ export default function SusuAdminOverviewPage() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900">Susu Overview</h1>
         <p className="text-slate-500 mt-1">What customers paid in, what was paid out, and what collectors still owe the business today.</p>
+      </div>
+
+      <div className="mb-6">
+        <AgreementNoticeCard />
       </div>
 
       {/* Overview Stats */}

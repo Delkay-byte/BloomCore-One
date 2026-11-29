@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getMomoSession, getSusuSession } from "@/lib/auth";
 import { getMyOnboardingNotice } from "@/lib/actions/onboarding-notice.actions";
 import WorkerRightsRequest from "@/components/WorkerRightsRequest";
+import WorkerNoticeAcknowledgement from "@/components/WorkerNoticeAcknowledgement";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,10 @@ export default async function WorkerPrivacyNoticePage() {
         {notice.documentText}
       </pre>
       <p className="mt-3 text-xs text-slate-600">{notice.statement}</p>
+      <WorkerNoticeAcknowledgement
+        version={notice.version}
+        acknowledged={notice.acknowledged}
+      />
       <WorkerRightsRequest />
       <Link className="btn btn-secondary btn-sm mt-4" href="/worker/dashboard">
         Return to dashboard

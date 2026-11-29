@@ -813,6 +813,7 @@ model Customer {
   withdrawalRequests         CustomerWithdrawalRequest[]
   customerMessages           CustomerMessageOutbox[]
   messagingConsentChallenges MessagingConsentChallenge[]
+  privacyNoticeAcceptances   CustomerPrivacyNoticeAcceptance[]
 
   tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
 
@@ -823,6 +824,27 @@ model Customer {
   @@index([tenantId])
   @@index([tenantId, externalReference])
   @@index([tenantId, registeredBranchId])
+}
+
+/// A customer's explicit acknowledgement of the published privacy notice.
+/// It is evidence of receipt, not consent to processing and not a contract.
+model CustomerPrivacyNoticeAcceptance {
+  id               String   @id @default(cuid())
+  tenantId         String?
+  customerId       String
+  noticeVersion    String
+  noticeTitle      String
+  documentPath     String
+  documentSha256   String
+  acceptedAt       DateTime @default(now())
+  ipHash           String?
+  userAgentHash    String?
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, noticeVersion])
+  @@index([tenantId])
+  @@index([noticeVersion])
 }
 
 model SusuAccount {
@@ -2386,6 +2408,15 @@ model BusinessTenant {
   activatedAt              DateTime?
   suspendedAt              DateTime?
   suspensionReason         String?
+  /// Platform-controlled waiver of paid-subscription enforcement. It is not a
+  /// payment and never activates a customer subscription. Only the internal
+  /// testing/demonstration account may hold it.
+  subscriptionExempt              Boolean   @default(false)
+  /// internal_testing | internal_demonstration
+  subscriptionExemptionKind       String?
+  subscriptionExemptionReason     String?
+  subscriptionExemptionGrantedAt  DateTime?
+  subscriptionExemptionGrantedBy  String?
   archivedAt               DateTime?
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
@@ -2493,6 +2524,7 @@ model BusinessTenant {
   @@index([onboardingStatus])
   @@index([momoEnabled])
   @@index([susuEnabled])
+  @@index([subscriptionExempt])
 }
 
 /// Platform operator identity (BloomCore). Completely separate from tenant

@@ -161,5 +161,6 @@ export async function acknowledgeOnboardingNotice(
   });
   revalidatePath("/worker/first-login");
   revalidatePath("/worker/privacy-notice");
+  revalidatePath("/collector/privacy-notice");
   return { success: true };
 }

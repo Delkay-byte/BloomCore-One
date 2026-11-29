@@ -307,6 +307,8 @@ async function main() {
       id: "e2e-collector",
       tenantId: tenantA.id,
       userId: collectorUser.id,
+      // The tenant has one branch. Without this, contribution recording refuses
+      // the collection and asks for a branch the collector cannot choose.
       branchId: locationA.id,
       status: "active",
     },

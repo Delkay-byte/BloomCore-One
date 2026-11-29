@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireTenantAdminMomo } from "@/lib/tenant";
 import { db } from "@/lib/db";
 import RiskIntelligencePanel from "@/components/RiskIntelligencePanel";
+import { hasActivePrivacyAccess } from "@/lib/risk-intelligence/privacy-access";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export const metadata = { title: "Shared Risk Intelligence" };
 
 export default async function RiskIntelligencePage() {
   const ctx = await requireTenantAdminMomo();
-  const [staff, consent, agreements, notices, openSignals, openCases] = await Promise.all([
+  const [staff, consent, agreements, notices, openSignals, openCases, canReviewPrivacy] = await Promise.all([
     db.user.findMany({
       where: { tenantId: ctx.tenantId, status: "active" },
       orderBy: { fullName: "asc" },
@@ -34,6 +35,7 @@ export default async function RiskIntelligencePage() {
     db.subjectRightsRequest.count({
       where: { tenantId: ctx.tenantId, status: { notIn: ["resolved", "closed"] } },
     }),
+    hasActivePrivacyAccess(ctx.userId),
   ]);
   const executed = agreements
     .filter((row) => row.state === "executed" || row.state === "countersigned")
@@ -54,9 +56,11 @@ export default async function RiskIntelligencePage() {
           <Link href="/admin/agreements" className="rounded-lg border border-line bg-white px-3 py-2 font-medium text-ink hover:border-brand-300">
             Agreements and notices
           </Link>
-          <Link href="/admin/privacy-review" className="rounded-lg border border-line bg-white px-3 py-2 font-medium text-ink hover:border-brand-300">
-            Privacy Review
-          </Link>
+          {canReviewPrivacy ? (
+            <Link href="/admin/privacy-review" className="rounded-lg border border-line bg-white px-3 py-2 font-medium text-ink hover:border-brand-300">
+              Privacy Review
+            </Link>
+          ) : null}
         </div>
       </div>
 

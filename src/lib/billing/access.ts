@@ -91,7 +91,7 @@ export async function resolveSubscriptionAccess(
   const [tenant, subscriptions] = await Promise.all([
     db.businessTenant.findUnique({
       where: { id: tenantId },
-      select: { status: true, code: true },
+      select: { status: true, code: true, subscriptionExempt: true },
     }),
     db.zeliSubscription.findMany({
       where: { tenantId },
@@ -111,6 +111,22 @@ export async function resolveSubscriptionAccess(
       headline: "Business workspace unavailable",
       detail:
         "This business workspace is not open for operations. Contact your platform administrator.",
+    });
+  }
+
+  // An exemption granted through the platform console. It is a tenant-scoped
+  // database property carrying its kind, administrative reason, granting
+  // operator and timestamp, so it does not depend on deployment configuration
+  // and is visible on the tenant record and in the platform audit log. It
+  // grants nothing beyond subscription gating: authentication, MFA, roles,
+  // branch scope and every financial control still apply.
+  if (tenant.subscriptionExempt) {
+    return result("demo_exempt", {
+      operable: true,
+      billingRequired: false,
+      headline: "Internal testing workspace",
+      detail:
+        "Subscription fees are waived for this account by a platform administrator. Operations, package limits and access rules are otherwise unchanged.",
     });
   }
 

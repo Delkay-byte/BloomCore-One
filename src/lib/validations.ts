@@ -26,11 +26,14 @@ export const changePasswordSchema = z
 
 export const locationSchema = z.object({
   name: z.string().min(2, "Location name must be at least 2 characters").max(100),
+  // Server-generated for new locations. It remains optional so legacy callers
+  // can validate an existing code without being allowed to choose a new one.
   code: z
     .string()
     .min(2, "Location code must be at least 2 characters")
     .max(20)
-    .regex(/^[A-Z0-9_-]+$/i, "Code must contain only letters, numbers, hyphens, or underscores"),
+    .regex(/^[A-Z0-9_-]+$/i, "Code must contain only letters, numbers, hyphens, or underscores")
+    .optional(),
   description: z.string().max(500).optional(),
   address: z.string().max(500).optional(),
   contactPhone: z.string().max(20).optional(),

@@ -72,6 +72,8 @@ export async function cleanDatabase() {
     prisma.reconciliationExceptionEvent.deleteMany(),
     prisma.reconciliationExceptionLink.deleteMany(),
     prisma.reconciliationExceptionCase.deleteMany(),
+    // Corrective acceptance rows reference customers, so they go first.
+    prisma.customerPrivacyNoticeAcceptance.deleteMany(),
     prisma.customer.deleteMany(),
     prisma.collector.deleteMany(),
     prisma.expense.deleteMany(),
