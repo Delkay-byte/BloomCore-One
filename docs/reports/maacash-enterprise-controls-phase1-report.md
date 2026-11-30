@@ -260,9 +260,14 @@ Notes on honesty of the numbers:
 - Corrective work is committed on
   `feat/maacash-enterprise-controls-phase0-phase1`; the PR is updated, not
   merged.
-- Commits (newest first) are recorded after the push:
-
-@@GIT@@
+- Commits on this branch (newest first):
+  - `98af492` - `fix(maacash): close the Phase 1 control gaps found by the re-audit` (code, tests, migrations and this report)
+  - `9f45104` - `docs(maacash): link Phase 1 report and register to PR #77`
+  - `33bf295` - `feat(maacash): enforce maker-checker, tenant-scoped identity and append-only audit`
+  - `c587115` - `test(maacash): verify the corrective fixes on Playwright and PostgreSQL`
+  - `72cfa26` - `fix(maacash): generate location codes, exempt the demo tenant, and surface mandatory agreements`
+- Base: `fcb4b0b` (`main` at the time of the audit). This documentation
+  commit is deliberately separate and changes no code.
 
 ## I. Owner decisions required
 
