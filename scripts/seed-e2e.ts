@@ -100,6 +100,23 @@ async function main() {
       susuEnabled: true,
     },
   });
+  // A second administrator in tenant A: since Phase 1 a withdrawal or a
+  // daily-account correction needs either an independent approver or an
+  // owner-authored sole-administrator exception. The E2E tenant proves the
+  // independent-approval path.
+  await prisma.user.create({
+    data: {
+      id: "e2e-user-a2",
+      tenantId: tenantA.id,
+      email: "e2e-admin-a2@test.local",
+      fullName: "E2E Admin A2",
+      role: "admin",
+      status: "active",
+      passwordHash,
+      momoEnabled: true,
+      susuEnabled: true,
+    },
+  });
   await prisma.user.create({
     data: {
       id: "e2e-user-b",

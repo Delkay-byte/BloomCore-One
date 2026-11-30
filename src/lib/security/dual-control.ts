@@ -287,6 +287,32 @@ export async function recordSingleAdministratorExceptionTx(
     },
   });
 
+  // Notify the tenant so the exception is visible without anyone opening the
+  // audit page. The dedupe key is deterministic, so a retried posting cannot
+  // create a second notification; the row is written in this transaction so an
+  // exception that posts always has its notification.
+  const dedupeKey = `dual-control-exception:${ctx.tenantId}:${ctx.action}:${
+    ctx.requestKey ?? `${ctx.targetType}:${ctx.targetId}`
+  }`.slice(0, 200);
+  const alreadyNotified = await tx.tenantNotification.findUnique({
+    where: { dedupeKey },
+    select: { id: true },
+  });
+  if (!alreadyNotified) {
+    await tx.tenantNotification.create({
+      data: {
+        tenantId: ctx.tenantId,
+        audience: "tenant",
+        kind: "system",
+        severity: "critical",
+        title: "Single-administrator exception used",
+        body: `${ctx.action} was posted without a second administrator. Reason: ${ctx.reason}`.slice(0, 600),
+        href: "/admin/audit",
+        dedupeKey,
+      },
+    });
+  }
+
   await createAuditLogTx(tx, {
     userId: ctx.requesterId,
     tenantId: ctx.tenantId,
@@ -301,6 +327,119 @@ export async function recordSingleAdministratorExceptionTx(
       policyVersionIds: ctx.policyVersionIds ?? null,
       reason: ctx.reason,
       policy: "single_administrator_exception",
+    },
+  });
+}
+
+/**
+ * Independent approval recorded by a domain flow (Phase 4 withdrawal requests).
+ *
+ * A high-value customer withdrawal is approved by a different administrator and
+ * then paid by a third. That approval is a real second person, but it lives on
+ * `WithdrawalApproval` rather than on the financial control ledger. The core
+ * floor must not be satisfied by the caller's word, so the domain approval is
+ * re-read from the database - before the decision and again inside the posting
+ * transaction - and only then written to the ledger as a consumed approval.
+ */
+export interface DomainApprovalEvidence {
+  requestId: string;
+  accountId: string;
+  amountMinor: number;
+  actorId: string;
+  branchId: string | null;
+}
+
+type DomainApprovalReader = Pick<Prisma.TransactionClient, "customerWithdrawalRequest">;
+
+export interface DomainApprovalMatch {
+  approvalId: string;
+  approverId: string;
+}
+
+/**
+ * Return the approved domain approval that satisfies the floor for this exact
+ * payment, or null. Never trusts a supplied id: every field is compared with the
+ * live request, the requester cannot approve their own request, and the person
+ * paying cannot be the approver.
+ */
+export async function findIndependentDomainApproval(
+  client: DomainApprovalReader,
+  tenantId: string,
+  evidence: DomainApprovalEvidence
+): Promise<DomainApprovalMatch | null> {
+  const request = await client.customerWithdrawalRequest.findFirst({
+    where: { id: evidence.requestId, tenantId },
+    select: {
+      id: true,
+      accountId: true,
+      amountPesewa: true,
+      requestedById: true,
+      branchId: true,
+      status: true,
+      approvals: { where: { status: "approved" }, select: { id: true, approverId: true } },
+    },
+  });
+  if (!request) return null;
+  if (request.accountId !== evidence.accountId) return null;
+  if (request.amountPesewa !== evidence.amountMinor) return null;
+  if (!["approved", "awaiting_payment", "paid"].includes(request.status)) return null;
+  if (evidence.branchId && request.branchId && request.branchId !== evidence.branchId) {
+    return null;
+  }
+  const approval = request.approvals.find(
+    (row) => row.approverId !== request.requestedById && row.approverId !== evidence.actorId
+  );
+  return approval ? { approvalId: approval.id, approverId: approval.approverId } : null;
+}
+
+/**
+ * Write the ledger row for a domain approval that was verified inside the same
+ * transaction as the money. `approvedBy` names the administrator who actually
+ * approved; the payer is recorded separately through the audit event.
+ */
+export async function recordIndependentDomainApprovalTx(
+  tx: Prisma.TransactionClient,
+  ctx: ApprovalContext,
+  match: DomainApprovalMatch
+): Promise<void> {
+  const now = new Date();
+  await tx.financialApproval.create({
+    data: {
+      tenantId: ctx.tenantId,
+      action: ctx.action,
+      targetType: ctx.targetType,
+      targetId: ctx.targetId,
+      scopeBranchId: ctx.scopeBranchId ?? null,
+      amountMinor: ctx.amountMinor ?? null,
+      payloadHash: ctx.payloadHash ?? null,
+      payloadSnapshot: ctx.payloadSnapshot ?? null,
+      policyVersionIds: ctx.policyVersionIds ?? null,
+      requestKey: ctx.requestKey ?? null,
+      reason: ctx.reason,
+      requestedBy: ctx.requesterId,
+      status: "consumed",
+      approvedBy: match.approverId,
+      exceptionUsed: false,
+      decidedAt: now,
+      consumedAt: now,
+      expiresAt: now,
+    },
+  });
+
+  await createAuditLogTx(tx, {
+    userId: ctx.requesterId,
+    tenantId: ctx.tenantId,
+    branchId: ctx.scopeBranchId ?? null,
+    action: "finance.independent_approval_applied",
+    entityType: ctx.targetType,
+    entityId: ctx.targetId,
+    details: {
+      operation: ctx.action,
+      amountMinor: ctx.amountMinor ?? null,
+      payloadHash: ctx.payloadHash ?? null,
+      policyVersionIds: ctx.policyVersionIds ?? null,
+      domainApprovalId: match.approvalId,
+      approvedBy: match.approverId,
     },
   });
 }
@@ -498,6 +637,13 @@ export interface ApprovalRow {
   exceptionUsed: boolean;
   createdAt: string;
   expiresAt: string;
+  /**
+   * Step-up context the owning operation binds its grant to. The approvals
+   * screen must present the same context when it verifies the approver's
+   * password, otherwise the grant is for a different operation and the
+   * approval cannot be applied.
+   */
+  stepUpContext: Record<string, string | number> | null;
 }
 
 export async function listFinancialApprovals(
@@ -520,6 +666,29 @@ export async function listFinancialApprovals(
     select: { id: true, email: true },
   });
   const emailById = new Map(requesters.map((row) => [row.id, row.email]));
+
+  const correctionIds = rows
+    .filter((row) => row.action === "finance.daily_account.correct")
+    .map((row) => row.targetId);
+  const accounts = correctionIds.length
+    ? await db.dailyAccount.findMany({
+        where: { tenantId, id: { in: correctionIds } },
+        select: { id: true, revisionCount: true },
+      })
+    : [];
+  const revisionById = new Map(accounts.map((account) => [account.id, account.revisionCount]));
+
+  function stepUpContextFor(row: (typeof rows)[number]): Record<string, string | number> | null {
+    if (row.action === "susu.withdrawal") {
+      return { amountMinor: String(row.amountMinor ?? 0), currency: "GHS" };
+    }
+    if (row.action === "finance.daily_account.correct") {
+      const version = revisionById.get(row.targetId);
+      return version === undefined ? null : { version };
+    }
+    return null;
+  }
+
   return rows.map((row) => ({
     id: row.id,
     action: row.action,
@@ -534,5 +703,6 @@ export async function listFinancialApprovals(
     exceptionUsed: row.exceptionUsed,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
+    stepUpContext: stepUpContextFor(row),
   }));
 }

@@ -8,7 +8,7 @@ recorded here.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0 | Fresh-branch integration of the location, subscription and privacy branch | **COMPLETE** |
-| 1 | Financial control: maker-checker, threshold engine, identity, append-only audit | **COMPLETE** |
+| 1 | Financial control: maker-checker, threshold engine, identity, append-only audit | **COMPLETE — re-audited 29 Nov 2026; CONDITIONALLY ACCEPTED** |
 | 2 | Complete maker-checker coverage, one approval vocabulary, policy administration | PLANNED — not implemented |
 | 3 | Reconciliation depth, KYC, retention lifecycle, location evidence | PLANNED — not implemented |
 | 4 | Evidence exports, rollback drill, operational runbooks | PLANNED — not implemented |
@@ -96,11 +96,11 @@ current `main` without losing either side of the history.
 | --- | --- |
 | `npm run typecheck` | exit 0 — clean |
 | `npm run lint` | exit 0 — 0 errors, 219 pre-existing warnings |
-| `npm test` | exit 0 — **199 files, 2271 tests passed** (324 s) |
-| `npm run build` | exit 0 — production build complete |
-| `npm run test:pg` | exit 0 — 18 test files, **83 tests passed**; 82 migrations, no pending, no drift |
-| `npm run test:e2e` | exit 0 — **142 Playwright tests passed** (10.2 min) |
-| `db:migrate:status` (disposable PostgreSQL) | up to date, no drift |
+| `npm test` | exit 0 — **200 files, 2282 tests passed** (482.95 s) |
+| `npm run build` | exit 0 — production build complete (21 s, 24/24 static pages) |
+| `npm run test:pg` | exit 0 — 18 test files, **89 tests passed**; 83 migrations, no pending |
+| `npm run test:e2e` | exit 0 — 142 passed, 0 failed, 0 skipped (12.0 m) |
+| `db:migrate:status` (disposable PostgreSQL) | up to date, 83 migrations; `migrate diff` "No difference detected" |
 
 ### Tests added or changed this phase
 
@@ -116,13 +116,73 @@ current `main` without losing either side of the history.
   (updated for tenant-scoped identity, `actorId`, append-only teardown)
 - `tests/security.test.ts`, `tests/susu.test.ts` (updated to set the tenant
   rather than weaken the index)
+- `tests/qa-demo-data.test.ts` (new, 6)
+- `tests/helpers/sole-admin.ts` (new fixture: owner-authored exception policy)
+- `tests/financial-maker-checker.test.ts` (updated: +2 approvals-context tests)
+- `tests/pg-withdrawal-concurrency.test.ts`, `tests/pg-financial-corrections.test.ts`
+  (updated to configure the exception explicitly, not to bypass the floor)
+- `tests/offline-deletion-coordination.test.ts` (windows widened; assertions
+  unchanged)
 
 ### Reassessment
 
-All seventeen capabilities were re-scored. One reached 5/5 with 100%:
-**D (audit trail integrity), 1 → 5**. Capabilities C and M improved (3 → 4 and
-2 → 3). The remaining fourteen hold their scores; three are RED (E, F, N).
-Full detail, criteria and evidence: the scorecard.
+Re-scored against the **canonical** seventeen capabilities: **0 GREEN, 13
+AMBER, 4 RED, 54/85 criteria (63.5%)**. C improved 3 → 4, F improved 1 → 4 and
+H improved 3 → 4; D, E, M and N are RED because their defining artefact is
+absent (published thresholds, an immutable evidence model, an audit pack,
+institutional artefacts). The earlier Phase 1 text that scored a different
+"audit trail integrity" slot at 5/5 used a superseded taxonomy; it is retained
+verbatim under `docs/audits/archive/` and is not the programme record. Full
+criteria and evidence: `docs/audits/maacash-enterprise-5-of-5-scorecard.md`.
+
+### Independent re-audit corrections (29 November 2026)
+
+The re-audit found and corrected real defects rather than re-labelling them:
+
+1. **Mandatory second person, no zero-policy path.** `susu.withdrawal` and
+   `finance.daily_account.correct` now have a compulsory floor in
+   `src/lib/finance/control-policy.ts`: no policy draft can set
+   `requiredApprovals` below one, step-up is forced, and the decision carries
+   the `baseline:mandatory-approval` rule. A tenant with no policy rows can no
+   longer post either operation with one administrator.
+2. **Approver cannot pay.** `payWithdrawalRequest` refuses the approver
+   unconditionally, before the claim, not only when
+   `requiresIndependentPayment` is true.
+3. **One-administrator exception made explicit and governed.** It needs an
+   owner-authored policy version, a written reason (≥10 characters), step-up,
+   an audit row and an owner notification; absence of a second administrator
+   no longer silently permits posting.
+4. **Audit authority moved from a GUC to a database role.**
+   `20270116_audit_retention_authority` introduces
+   `maacash_audit_maintenance`, the `maacash_purge_audit_logs` routine and
+   `AuditRetentionRun`; the application role is refused, and the PG suite
+   proves update/delete/truncate refusal as a NOSUPERUSER role, including
+   after setting the old GUC.
+5. **Migration correctness.** The retention migration's stray parenthesis and
+   missing `END;` were fixed and the migration was resolved and re-applied;
+   the suite is now on 83 migrations with no drift.
+6. **Tests updated for the floor, not weakened.** The PostgreSQL concurrency
+   tests configure the owner-authored sole-administrator exception explicitly
+   (with a reason) and still prove single posting; the QA generator contract is
+   tested.
+7. **The approvals screen can apply what it holds.** End-to-end testing found
+   that the queue verified the approver's password without the operation
+   context the grant is bound to (withdrawal amount, daily-account revision), so
+   approvals failed closed and could never post. `ApprovalRow.stepUpContext` is
+   now resolved server-side and presented by the screen.
+
+### Exit criteria met
+
+- Maker-checker active on the two paths that previously had none, with a floor
+  that cannot be configured away.
+- Self-approval, approver-pays, replay, expiry and payload change are refused
+  and tested.
+- Audit rows cannot be rewritten by the application role; retention is
+  role-authorised and attributed.
+- Reference identity is tenant-scoped and duplicate-safe.
+- One command per gate; exact numbers recorded above and in the phase report.
+- **Conditional:** the owner must publish thresholds (D) and accept the carried
+  defects before an unconditional acceptance.
 
 ### Exit criteria met
 
@@ -136,7 +196,8 @@ Full detail, criteria and evidence: the scorecard.
 
 FD-1 four operations cannot be applied by a second administrator; FD-2 no
 published thresholds; FD-3 `withdrawal-policy.ts` second surface; FD-5 branch
-attribution gaps. Phase 5 (Audit Pack) is untouched by design.
+attribution gaps; FD-8 nullable `tenantId` escapes composite uniqueness.
+Phase 5 (Audit Pack) is untouched by design; M and N remain RED.
 
 ---
 
@@ -147,6 +208,8 @@ attribution gaps. Phase 5 (Audit Pack) is untouched by design.
 - Make the four remaining operations (`susu.commission.reverse`,
   `branch.transfer.create`, `branch.transfer.approve`,
   `branch.balance.declare`) applicable through the approval dispatcher (FD-1).
+- Make `tenantId` NOT NULL on money rows or add a partial unique index that
+  covers NULL (FD-8).
 - Retire `src/lib/withdrawal-policy.ts` as a second approval vocabulary, or
   bind it explicitly to the control engine (FD-3).
 - Policy administration screen and the owner decision schedule (FD-2, M4).

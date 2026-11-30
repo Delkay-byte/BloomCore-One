@@ -23,8 +23,11 @@ import { resolveBranchScope, resolveWriteBranch, isBranchlessTenant } from "@/li
 import {
   consumeFinancialApproval,
   decideDualControl,
+  findIndependentDomainApproval,
+  recordIndependentDomainApprovalTx,
   recordSingleAdministratorExceptionTx,
   type ApprovalContext,
+  type DomainApprovalEvidence,
 } from "@/lib/security/dual-control";
 import {
   resolveControlDecision,
@@ -237,6 +240,17 @@ export async function processWithdrawal(params: {
     };
   }
 
+  // A sole-administrator exception is the one route that posts money without a
+  // second person. It is only available where an owner-authored policy allows
+  // it, and it must carry a written reason the owner will read.
+  if (control.singleAdministratorException && (notes?.trim().length ?? 0) < 10) {
+    return {
+      success: false,
+      error:
+        "This business has a single administrator. A sole-administrator exception needs a written reason of at least 10 characters.",
+    };
+  }
+
   // Bind the decision to the exact operation. A later approval for a different
   // amount, account or branch cannot be replayed against this one.
   const payloadHash = operationFingerprint("susu.withdrawal", {
@@ -270,20 +284,42 @@ export async function processWithdrawal(params: {
         }
       : null;
 
+  // Phase 4: an approved customer withdrawal request carries a real independent
+  // approval from a different administrator. It is re-read from the database
+  // here, and again inside the posting transaction, so the floor is never
+  // satisfied by a parameter the caller controls.
+  const domainEvidence: DomainApprovalEvidence | null =
+    approvalContext && !approvalId && payment?.requestId
+      ? {
+          requestId: payment.requestId,
+          accountId: account.id,
+          amountMinor,
+          actorId: ctx.userId,
+          branchId: responsibleBranchId,
+        }
+      : null;
+  const domainApproval = domainEvidence
+    ? await findIndependentDomainApproval(db, ctx.tenantId, domainEvidence)
+    : null;
+
   let exceptionUsed = false;
   if (approvalContext) {
-    const dual = await decideDualControl(approvalContext, approvalId);
-    if (dual.kind === "denied") return { success: false, error: dual.error };
-    if (dual.kind === "pending") {
-      return {
-        success: false,
-        requiresApproval: true,
-        approvalId: dual.approvalId,
-        error:
-          "This withdrawal needs approval from a different administrator before it is posted.",
-      };
+    if (domainApproval) {
+      // Consumed inside the transaction, like any other approval.
+    } else {
+      const dual = await decideDualControl(approvalContext, approvalId);
+      if (dual.kind === "denied") return { success: false, error: dual.error };
+      if (dual.kind === "pending") {
+        return {
+          success: false,
+          requiresApproval: true,
+          approvalId: dual.approvalId,
+          error:
+            "This withdrawal needs approval from a different administrator before it is posted.",
+        };
+      }
+      exceptionUsed = dual.exceptionUsed;
     }
-    exceptionUsed = dual.exceptionUsed;
   } else if (approvalId) {
     return {
       success: false,
@@ -319,6 +355,16 @@ export async function processWithdrawal(params: {
       if (approvalContext) {
         if (exceptionUsed) {
           await recordSingleAdministratorExceptionTx(tx, approvalContext);
+        } else if (domainEvidence) {
+          const verified = await findIndependentDomainApproval(
+            tx,
+            ctx.tenantId,
+            domainEvidence
+          );
+          if (!verified || verified.approvalId !== domainApproval?.approvalId) {
+            throw new Error("APPROVAL_INVALID");
+          }
+          await recordIndependentDomainApprovalTx(tx, approvalContext, verified);
         } else {
           const consumed = await consumeFinancialApproval(tx, approvalId!, {
             tenantId: ctx.tenantId,

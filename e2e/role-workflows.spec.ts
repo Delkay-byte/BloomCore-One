@@ -4,6 +4,7 @@ import {
   loginCollector,
   loginCustomer,
   waitForHydration,
+  approveQueuedFinancialChange,
   PASSWORD,
 } from "./helpers";
 
@@ -173,6 +174,14 @@ test.describe("tenant administrator workflow", () => {
     await dialog.locator("#reauth-password").fill(PASSWORD);
     await dialog.getByRole("button", { name: "Confirm Withdrawal" }).click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
+
+    // The tenant has a second administrator, so a withdrawal is held for an
+    // independent approval rather than posted by the person who asked.
+    await expect(
+      page.getByText("Queued for a second administrator", { exact: false }).first()
+    ).toBeVisible({ timeout: 30_000 });
+    await approveQueuedFinancialChange(page);
+    await loginAdmin(page);
 
     // Verify the financial result from the server, not from the transient
     // banner: a router refresh after the mutation can navigate this tab away.

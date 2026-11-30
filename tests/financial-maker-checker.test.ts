@@ -42,6 +42,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { processWithdrawal } from "@/lib/actions/susu-withdrawal.actions";
 import { approveFinancialApproval, rejectFinancialApproval } from "@/lib/actions/financial-approval.actions";
+import { listFinancialApprovals } from "@/lib/security/dual-control";
 import { createControlPolicyVersion, type PolicyDraft } from "@/lib/finance/control-policy";
 import { verifyPasswordAction as grantFor } from "@/lib/actions/auth.actions";
 
@@ -132,7 +133,7 @@ describe("withdrawal maker-checker", () => {
     await cleanDatabase();
   });
 
-  it("keeps today's behaviour when the tenant has no policy", async () => {
+  it("requires an independent approval when the tenant has no policy rows at all", async () => {
     const { tenant, maker, account } = await seed();
     await setAdminSession(maker);
 
@@ -142,9 +143,67 @@ describe("withdrawal maker-checker", () => {
       stepUpToken: await withdrawalToken(account.id, 2000),
     });
 
-    expect(result.success).toBe(true);
-    expect(await prisma.withdrawal.count({ where: { tenantId: tenant.id } })).toBe(1);
-    expect(await prisma.financialApproval.count({ where: { tenantId: tenant.id } })).toBe(0);
+    // No owner-authored threshold exists, but separation of duties is not a
+    // threshold: the money is held until a second administrator approves it.
+    expect(result.success).toBe(false);
+    expect(result.requiresApproval).toBe(true);
+    expect(await prisma.withdrawal.count({ where: { tenantId: tenant.id } })).toBe(0);
+    const approval = await prisma.financialApproval.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    expect(approval.status).toBe("pending");
+    expect(approval.action).toBe("susu.withdrawal");
+    expect(Number(approval.amountMinor)).toBe(2000);
+  });
+
+  it("gives the approvals screen the step-up context the operation binds to", async () => {
+    const { tenant, maker, account } = await seed();
+    await setAdminSession(maker);
+
+    await processWithdrawal({
+      accountId: account.id,
+      requestedAmount: 20,
+      stepUpToken: await withdrawalToken(account.id, 2000),
+    });
+
+    const rows = await listFinancialApprovals(tenant.id);
+    expect(rows).toHaveLength(1);
+    // The approver's grant is bound to the amount; without this the approvals
+    // screen issues a grant for a different operation and cannot post.
+    expect(rows[0].stepUpContext).toEqual({ amountMinor: "2000", currency: "GHS" });
+  });
+
+  it("binds a correction approval to the revision the approver sees", async () => {
+    const { tenant, maker } = await seed();
+    const location = await prisma.location.create({
+      data: {
+        tenantId: tenant.id,
+        name: "Context branch",
+        code: "CTX-" + Math.random().toString(16).slice(2, 6),
+        status: "active",
+      },
+    });
+    const daily = await prisma.dailyAccount.create({
+      data: {
+        tenantId: tenant.id,
+        locationId: location.id,
+        workerId: maker.id,
+        businessDate: new Date(),
+        revisionCount: 3,
+      },
+    });
+    await prisma.financialApproval.create({
+      data: {
+        tenantId: tenant.id,
+        action: "finance.daily_account.correct",
+        targetType: "dailyAccount",
+        targetId: daily.id,
+        reason: "Debts collected figure omitted",
+        requestedBy: maker.id,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+
+    const rows = await listFinancialApprovals(tenant.id);
+    expect(rows[0].stepUpContext).toEqual({ version: 3 });
   });
 
   it("holds the withdrawal until a second administrator approves it", async () => {
@@ -347,33 +406,18 @@ describe("withdrawal maker-checker", () => {
       stepUpToken: await withdrawalToken(account.id, 2000),
     });
     expect(first.requiresApproval).toBe(true);
+    expect(await prisma.withdrawal.count({ where: { tenantId: tenant.id } })).toBe(0);
 
-    // The held withdrawal is not posted, so the cap is still clear. Post a
-    // smaller one directly by lowering the amount under the approval floor.
-    await prisma.financialApproval.updateMany({
-      where: { tenantId: tenant.id },
-      data: { status: "rejected" },
-    });
-    await policy(tenant.id, maker.id, {
-      dailyCumulativeLimitPesewa: 2500,
-      requiredApprovals: 0,
-      requireStepUp: true,
-    });
-    const posted = await processWithdrawal({
+    // Two thousand pesewa is exactly at the cap, so a thirty-cedi request in
+    // the same day is refused by the daily limit before anyone is asked.
+    const aboveCap = await processWithdrawal({
       accountId: account.id,
-      requestedAmount: 20,
-      stepUpToken: await withdrawalToken(account.id, 2000),
+      requestedAmount: 30,
+      stepUpToken: await withdrawalToken(account.id, 3000),
     });
-    expect(posted.success).toBe(true);
-
-    const blocked = await processWithdrawal({
-      accountId: account.id,
-      requestedAmount: 10,
-      stepUpToken: await withdrawalToken(account.id, 1000),
-    });
-    expect(blocked.success).toBe(false);
-    expect(blocked.error).toContain("daily limit");
-    expect(await prisma.withdrawal.count({ where: { tenantId: tenant.id } })).toBe(1);
+    expect(aboveCap.success).toBe(false);
+    expect(aboveCap.error).toContain("daily limit");
+    expect(await prisma.withdrawal.count({ where: { tenantId: tenant.id } })).toBe(0);
   });
 
   it("records an audited sole-administrator exception when nobody else exists", async () => {
@@ -400,6 +444,16 @@ describe("withdrawal maker-checker", () => {
     expect(exception.status).toBe("consumed");
     expect(exception.exceptionReason).toContain("Branch closed early");
     expect(exception.approvedBy).toBeNull();
+
+    // The owner must be able to see the exception without opening the audit
+    // page. It is one critical notification, written with the posting.
+    const notifications = await prisma.tenantNotification.findMany({
+      where: { tenantId: tenant.id },
+    });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].severity).toBe("critical");
+    expect(notifications[0].title).toContain("exception");
+    expect(notifications[0].body).toContain("Branch closed early");
   });
 
   it("blocks the operation when a second administrator is required but unavailable", async () => {

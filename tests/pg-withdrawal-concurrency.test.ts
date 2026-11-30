@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { createPrismaClient } from "@/lib/prisma-client";
 import { openAuditRetentionWindow } from "@/lib/audit-retention";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -117,6 +118,10 @@ async function seed() {
       susuEnabled: true,
     },
   });
+  // A single-administrator business may still post, but only through the
+  // owner-authored exception. The concurrency property under test is the
+  // posting itself, so the exception is configured explicitly here.
+  await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
   const customer = await prisma.customer.create({
     data: {
       tenantId: tenant.id,
@@ -209,8 +214,18 @@ describe("PostgreSQL concurrent withdrawals", () => {
     const [grantA, grantB] = [await grant("8000"), await grant("8000")];
 
     const [first, second] = await Promise.all([
-      processWithdrawal({ accountId: account.id, requestedAmount: 80, stepUpToken: grantA }),
-      processWithdrawal({ accountId: account.id, requestedAmount: 80, stepUpToken: grantB }),
+      processWithdrawal({
+        accountId: account.id,
+        requestedAmount: 80,
+        notes: "Sole administrator exception: concurrent withdrawal probe",
+        stepUpToken: grantA,
+      }),
+      processWithdrawal({
+        accountId: account.id,
+        requestedAmount: 80,
+        notes: "Sole administrator exception: concurrent withdrawal probe",
+        stepUpToken: grantB,
+      }),
     ]);
 
     const successes = [first, second].filter((r) => r.success);
@@ -273,12 +288,14 @@ describe("PostgreSQL concurrent withdrawals", () => {
         accountId: account.id,
         requestedAmount: 20,
         idempotencyKey: key,
+        notes: "Sole administrator exception: retried withdrawal probe",
         stepUpToken: grantA,
       }),
       processWithdrawal({
         accountId: account.id,
         requestedAmount: 20,
         idempotencyKey: key,
+        notes: "Sole administrator exception: retried withdrawal probe",
         stepUpToken: grantB,
       }),
     ]);

@@ -43,8 +43,25 @@ consequence of posting it with no second control.
 **The four `no` rows are the honest Phase 1 gap.** A control policy can put
 them under dual control, and the request is created, but the approvals screen
 cannot yet apply them: the owning action has its own lifecycle and its own
-authorisation. They are recorded as outstanding in the scorecard (capability
-M) and are Phase 2 work. They are not described anywhere as complete.
+authorisation. They are recorded as outstanding in the scorecard (C3, D3) and
+are Phase 2 work. They are not described anywhere as complete.
+
+### The mandatory floor (added by the Phase 1 re-audit)
+
+Two operations can never be configured below one independent administrator:
+
+| Operation | Why it is mandatory |
+| --- | --- |
+| `susu.withdrawal` | It pays a customer's balance out of the business |
+| `finance.daily_account.correct` | It rewrites the day's cash and float after close |
+
+`MANDATORY_APPROVAL_OPERATIONS` in `src/lib/finance/control-policy.ts` floors
+`requiredApprovals` at 1, forces step-up, and contributes the
+`baseline:mandatory-approval` rule to every decision. An empty policy table —
+or a draft that tries `requiredApprovals: 0` — cannot remove the requirement.
+The only route for a business with one administrator is the explicit,
+owner-authored exception described below. This is deliberately a floor on the
+*decision*, not a UI default.
 
 ## 3. How a decision is made
 
@@ -60,9 +77,14 @@ M) and are Phase 2 work. They are not described anywhere as complete.
    blocked, not allowed. If a second administrator does not exist for the
    tenant, the operation is blocked with an explicit reason rather than
    silently downgraded.
-4. **Nothing is invented.** With no policy rows the system behaves as it did
-   before: the operation posts directly. No GH₵ threshold is assumed
-   anywhere. Production thresholds remain an owner decision.
+4. **Nothing is invented.** With no policy rows there is no GH₵ ceiling: the
+   system applies only the mandatory floor (above). No amount is assumed
+   anywhere. Production thresholds remain an owner decision (FD-2).
+5. **No silent single-administrator posting.** If a second administrator is
+   required and none exists, the decision blocks with
+   `second_administrator_unavailable` unless the owner has authored the
+   exception policy; the exception needs a written reason, step-up, an audit
+   row and an owner notification.
 
 ### Block reasons
 
@@ -104,10 +126,16 @@ request -> pending --(independent approver, step-up)--> approved --(apply)--> co
   `(tenantId, requestKey)`, so an administrator pressing the same button
   twice cannot create two approvals — and a genuinely different operation
   under the same identity is refused, not silently accepted.
-- **Break-glass, recorded.** When the tenant has exactly one administrator,
-  the owner may post under a recorded exception: `exceptionUsed`,
-  `exceptionReason`, no `approvedBy`, and a security event. The exception is
-  evidence, not a bypass.
+- **Break-glass, governed.** A one-administrator business can post only when
+  the owner has authored a policy version with
+  `allowSingleAdministratorException: true`, and the poster supplies a written
+  reason (≥10 characters) and step-up. The posting records `exceptionUsed`,
+  `exceptionReason`, no `approvedBy`, a security event and an owner
+  notification. It is not a bypass: the request names the policy version that
+  authorised it, and the owner can see every use.
+- **The approver cannot pay.** `payWithdrawalRequest` refuses the approver
+  unconditionally, before the claim. Approving a withdrawal and then paying it
+  is one person wearing two hats, regardless of how the policy was configured.
 
 ## 5. Expiry handling
 
@@ -130,7 +158,12 @@ Expiry is enforced in three places, so no single failure opens a window:
   unprotected. The application never writes such rows for money operations;
   the tests set the tenant rather than weakening the index.
 - Thresholds are only as good as the policy rows an owner has published. An
-  empty policy table is a decision, and the system records it as one.
+  empty policy table means no amount ceiling; it does **not** remove the
+  mandatory second person for withdrawals and corrections, and it does not
+  authorise a one-administrator exception.
+- The audit trail is role-guarded, not superuser-proof. The exact boundary,
+  the purge routine and the required grants are in
+  `docs/security/DATABASE-ROLE-MODEL.md`.
 
 ## 7. Related documents
 
@@ -138,5 +171,7 @@ Expiry is enforced in three places, so no single failure opens a window:
   threat model before Phase 1.
 - `docs/security/ADR-FINANCIAL-CORRECTIONS.md` — correction and reversal
   decisions.
+- `docs/security/DATABASE-ROLE-MODEL.md` — database roles, audit triggers,
+  retention routine and the superuser boundary.
 - `docs/audits/maacash-enterprise-5-of-5-scorecard.md` — current scores and
-  evidence for capabilities C, M and N.
+  evidence for the canonical capabilities.

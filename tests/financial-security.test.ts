@@ -15,6 +15,7 @@ import {
   createTestCustomer,
   createTestTenant,
 } from "./setup";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -126,6 +127,7 @@ describe("financial operation security", () => {
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 10,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "1000", currency: "GHS" }),
     });
 
@@ -155,11 +157,13 @@ describe("financial operation security", () => {
     const admin = await createTestAdmin({ tenantId: tenant.id });
     const { account, cycle } = await createTestCustomer(admin.id, 10, "I1");
     await seedBalance(tenant.id, account.id, cycle.id, 100, admin.id);
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const first = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       idempotencyKey: "withdrawal-key-0001",
     stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "2000", currency: "GHS" }),
     });
@@ -168,6 +172,7 @@ describe("financial operation security", () => {
     const replay = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       idempotencyKey: "withdrawal-key-0001",
     stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "2000", currency: "GHS" }),
     });
@@ -177,6 +182,7 @@ describe("financial operation security", () => {
     const second = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       idempotencyKey: "withdrawal-key-0002",
     stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "2000", currency: "GHS" }),
     });
@@ -200,11 +206,13 @@ describe("financial operation security", () => {
     const admin = await createTestAdmin({ tenantId: tenant.id });
     const { account, cycle } = await createTestCustomer(admin.id, 10, "R2");
     await seedBalance(tenant.id, account.id, cycle.id, 100, admin.id);
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const withdrawal = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       idempotencyKey: "reverse-key-0001",
     stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "2000", currency: "GHS" }),
     });
@@ -248,6 +256,7 @@ describe("financial operation security", () => {
     const admin = await createTestAdmin({ tenantId: tenant.id });
     const { account, cycle } = await createTestCustomer(admin.id, 10, "R3");
     await seedBalance(tenant.id, account.id, cycle.id, 100, admin.id);
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const original = await prisma.contribution.findFirstOrThrow({
@@ -279,6 +288,7 @@ describe("financial operation security", () => {
     const spend = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 10,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: await stepUpToken("susu.withdrawal", "susuAccount", account.id, { amountMinor: "1000", currency: "GHS" }),
     });
     expect(spend.success).toBe(false);

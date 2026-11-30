@@ -77,6 +77,24 @@ export const DAILY_TRACKED_OPERATIONS: readonly FinancialOperation[] = [
   "susu.withdrawal",
 ];
 
+/**
+ * Operations that always need a second person, whatever the owner configures.
+ *
+ * Separation of duties is a control, not a preference: an owner policy may add
+ * requirements, and may choose the GH cedis ceilings, but it can never remove
+ * this floor. Without it, a tenant with no policy rows would post a withdrawal
+ * for a single administrator, which is exactly the failure Phase 1 exists to
+ * prevent.
+ */
+export const MANDATORY_APPROVAL_OPERATIONS: readonly FinancialOperation[] = [
+  "susu.withdrawal",
+  "finance.daily_account.correct",
+];
+
+export function requiresIndependentApproval(operation: string): boolean {
+  return (MANDATORY_APPROVAL_OPERATIONS as readonly string[]).includes(operation);
+}
+
 export interface ControlPolicyRule {
   id: string;
   operation: string;
@@ -245,6 +263,20 @@ export function evaluateControlPolicy(
 
   if (query.amountPesewa < 0) blockWith("negative_amount");
 
+  // The mandatory floor. An empty policy table means "the owner has not chosen
+  // an amount ceiling", never "separation of duties is off".
+  if (requiresIndependentApproval(query.operation)) {
+    requiredApprovals = Math.max(requiredApprovals, 1);
+    requiresStepUp = true;
+    contributions.push({
+      ruleId: "baseline:mandatory-approval",
+      version: 1,
+      scopeType: "tenant",
+      dimension: "requiredApprovals",
+      value: String(requiredApprovals),
+    });
+  }
+
   const needsSecondPerson = requiredApprovals > 0;
   const singleAdministratorException =
     needsSecondPerson && !query.secondAdministratorAvailable && exceptionAllowed;
@@ -410,6 +442,16 @@ export function validatePolicyDraft(draft: PolicyDraft): PolicyValidation {
   }
   if (!(POLICY_SCOPE_TYPES as readonly string[]).includes(draft.scopeType)) {
     return { ok: false, error: "Unknown policy scope." };
+  }
+  if (
+    requiresIndependentApproval(draft.operation) &&
+    draft.requiredApprovals < 1
+  ) {
+    return {
+      ok: false,
+      error:
+        "This operation always needs an independent administrator; the policy cannot remove that requirement.",
+    };
   }
   if (draft.scopeType === "tenant" && draft.scopeId) {
     return { ok: false, error: "A business-wide policy must not name a branch or user." };

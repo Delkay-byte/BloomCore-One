@@ -58,12 +58,34 @@ function query(overrides: Partial<ControlPolicyQuery> = {}): ControlPolicyQuery 
 }
 
 describe("control policy evaluation", () => {
-  it("posts directly when no rule exists, preserving current behaviour", () => {
+  it("requires an independent approval even when the tenant has no policy rows", () => {
     const decision = evaluateControlPolicy([], query());
     expect(decision.blocked).toBe(false);
+    expect(decision.requiresApproval).toBe(true);
+    expect(decision.requiredApprovals).toBe(1);
+    expect(decision.requiresStepUp).toBe(true);
+    expect(decision.policyVersionIds).toEqual([]);
+    expect(decision.contributions.map((c) => c.ruleId)).toContain("baseline:mandatory-approval");
+  });
+
+  it("never lets a policy switch off the separation of duties floor", () => {
+    const decision = evaluateControlPolicy([rule({ requiredApprovals: 0, requireStepUp: false })], query());
+    expect(decision.requiresApproval).toBe(true);
+    expect(decision.requiredApprovals).toBe(1);
+    expect(decision.requiresStepUp).toBe(true);
+  });
+
+  it("leaves operations outside the floor to their own policy", () => {
+    const decision = evaluateControlPolicy([], query({ operation: "susu.remittance.reverse", amountPesewa: 5000 }));
     expect(decision.requiresApproval).toBe(false);
     expect(decision.requiredApprovals).toBe(0);
-    expect(decision.policyVersionIds).toEqual([]);
+  });
+
+  it("blocks a mandatory operation when the tenant has one administrator", () => {
+    const decision = evaluateControlPolicy([], query({ secondAdministratorAvailable: false }));
+    expect(decision.blocked).toBe(true);
+    expect(decision.blockReason).toBe("second_administrator_unavailable");
+    expect(decision.singleAdministratorException).toBe(false);
   });
 
   it("requires one independent approval above the configured floor", () => {
@@ -77,10 +99,10 @@ describe("control policy evaluation", () => {
     expect(decision.policyVersionIds).toEqual(["rule-1"]);
   });
 
-  it("does not require approval below the activation floor", () => {
+  it("does not require approval below the activation floor for a non-mandatory operation", () => {
     const decision = evaluateControlPolicy(
-      [rule({ requiredApprovals: 1, minAmountPesewa: 10000 })],
-      query({ amountPesewa: 9999 })
+      [rule({ operation: "susu.remittance.reverse", requiredApprovals: 1, minAmountPesewa: 10000 })],
+      query({ operation: "susu.remittance.reverse", amountPesewa: 9999 })
     );
     expect(decision.requiresApproval).toBe(false);
   });
@@ -169,8 +191,9 @@ describe("control policy evaluation", () => {
       ],
       query({ branchId: "branch-a" })
     );
-    expect(decision.requiresApproval).toBe(false);
+    expect(decision.requiredApprovals).toBe(1);
     expect(decision.policyVersionIds).toEqual([]);
+    expect(decision.contributions.map((c) => c.ruleId)).toEqual(["baseline:mandatory-approval"]);
   });
 
   it("ignores a superseded, expired or future rule", () => {
@@ -182,7 +205,8 @@ describe("control policy evaluation", () => {
       ],
       query()
     );
-    expect(decision.requiresApproval).toBe(false);
+    expect(decision.policyVersionIds).toEqual([]);
+    expect(decision.requiredApprovals).toBe(1);
   });
 
   it("blocks a negative amount", () => {

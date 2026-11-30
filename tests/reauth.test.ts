@@ -51,6 +51,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { verifyPasswordAction } from "@/lib/actions/auth.actions";
 import { processWithdrawal } from "@/lib/actions/susu-withdrawal.actions";
+import { SOLE_ADMIN_REASON, allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const JWT_SECRET = new TextEncoder().encode("test-secret-for-vitest");
 
@@ -293,6 +294,7 @@ describe("Susu withdrawal processing and audit", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "W1");
     await seedContribution(admin, account, cycle, 100, "WDR-SEED-1");
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const reauth = await verifyPasswordAction(ADMIN_PASSWORD, { module: "admin" });
@@ -300,6 +302,7 @@ describe("Susu withdrawal processing and audit", () => {
 
     const result = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 20,
       idempotencyKey: "withdraw-one-key",
       stepUpToken: await withdrawalGrant(account.id, "2000"),
@@ -326,10 +329,12 @@ describe("Susu withdrawal processing and audit", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "W2");
     await seedContribution(admin, account, cycle, 100, "WDR-SEED-2");
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const first = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 20,
       idempotencyKey: "duplicate-key-1",
       stepUpToken: await withdrawalGrant(account.id, "2000"),
@@ -338,6 +343,7 @@ describe("Susu withdrawal processing and audit", () => {
 
     const second = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 20,
       idempotencyKey: "duplicate-key-1",
       stepUpToken: await withdrawalGrant(account.id, "2000"),
@@ -352,10 +358,12 @@ describe("Susu withdrawal processing and audit", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "W3");
     await seedContribution(admin, account, cycle, 100, "WDR-SEED-3");
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const first = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 20,
       idempotencyKey: "commission-first",
       stepUpToken: await withdrawalGrant(account.id, "2000"),
@@ -363,6 +371,7 @@ describe("Susu withdrawal processing and audit", () => {
     expect(first.success).toBe(true);
     const second = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 20,
       idempotencyKey: "commission-second",
       stepUpToken: await withdrawalGrant(account.id, "2000"),
@@ -384,10 +393,12 @@ describe("Susu withdrawal processing and audit", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "W4");
     await seedContribution(admin, account, cycle, 30, "WDR-SEED-4");
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const result = await processWithdrawal({
       accountId: account.id,
+      notes: SOLE_ADMIN_REASON,
       requestedAmount: 25,
       stepUpToken: await withdrawalGrant(account.id, "2500"),
     });

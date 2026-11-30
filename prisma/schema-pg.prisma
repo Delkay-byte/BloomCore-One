@@ -5028,3 +5028,21 @@ model SupportEvent {
   @@index([requestId, createdAt])
   @@index([type, createdAt])
 }
+
+/// One authorised audit-retention purge. Written by
+/// `maacash_purge_audit_logs()` in the same transaction as the deletions, so a
+/// deletion can never happen without an attributable record of who asked for
+/// it, the cutoff that was applied and how many rows were removed.
+model AuditRetentionRun {
+  id          String   @id @default(cuid())
+  /// Database login that executed the purge (set by the caller, verified by
+  /// membership of the `maacash_audit_maintenance` role).
+  requestedBy String
+  cutoffAt    DateTime
+  rowsDeleted Int
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+

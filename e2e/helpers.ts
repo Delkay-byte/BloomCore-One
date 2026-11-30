@@ -18,7 +18,26 @@ export const DUAL_ROLE = "e2e-dual@test.local";
 export const CUSTOMER = "+233200000901";
 export const PASSWORD = "E2ePass123!";
 
+/**
+ * End the current session through the UI.
+ *
+ * The app's session is not cookie-only: clearing cookies still leaves the
+ * authenticated shell in the browser profile, and /admin/login redirects to the
+ * dashboard. Switching administrator therefore has to sign out first.
+ */
+async function signOutIfSignedIn(page: Page) {
+  const trigger = page.getByRole("button", { name: "Sign Out" }).first();
+  if ((await trigger.count()) === 0) return;
+  await trigger.click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: /^Sign out( and keep records)?$/i })
+    .click();
+  await page.waitForURL(/\/login/, { timeout: 30_000 });
+}
+
 export async function loginAdmin(page: Page, email = ADMIN_A) {
+  await signOutIfSignedIn(page);
   await page.goto("/admin/login");
   await waitForHydration(page, "#email");
   await page.locator("#email").fill(email);
@@ -28,6 +47,37 @@ export async function loginAdmin(page: Page, email = ADMIN_A) {
   // The login client hands the session to this tab's service worker before
   // navigating. Wait for the authenticated shell to confirm that handoff.
   await page.waitForTimeout(750);
+}
+
+/**
+ * Approve the oldest queued financial approval as a second administrator.
+ *
+ * Since Phase 1 a withdrawal or daily-account correction requested by one
+ * administrator is held until a different administrator confirms their own
+ * password in Susu -> Approvals. This mirrors that real flow.
+ */
+export async function approveQueuedFinancialChange(
+  page: Page,
+  email = "e2e-admin-a2@test.local"
+) {
+  await loginAdmin(page, email);
+  await page.goto("/susu/admin/approvals");
+  await waitForHydration(page, "text=Financial approvals");
+  await page.getByRole("button", { name: "Review and confirm" }).first().click();
+  await page.getByLabel("Your password").fill(PASSWORD);
+  await page.getByRole("button", { name: /Approve and post/ }).click();
+
+  const emptied = page.getByText(
+    "No financial corrections are waiting for a second administrator."
+  );
+  await Promise.race([
+    emptied.waitFor({ timeout: 20_000 }),
+    page.waitForTimeout(20_000),
+  ]).catch(() => undefined);
+  if ((await emptied.count()) === 0) {
+    const text = (await page.locator("#app-main").innerText()).slice(-800);
+    throw new Error("The approval did not post. Screen said: " + text);
+  }
 }
 
 export async function loginCollector(page: Page, email = COLLECTOR) {

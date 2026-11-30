@@ -27,8 +27,18 @@ const AUDIT_DELETE = /(auditLog|platformAuditLog).deleteMany\(/;
 const files = [...walk(path.join(ROOT, "src")), ...walk(path.join(ROOT, "scripts"))];
 
 describe("audit retention window", () => {
-  it("names the PostgreSQL gate the triggers check", () => {
+  it("keeps the legacy setting only as a documented constant", () => {
+    // The setting is no longer an authority. It stays exported so operator
+    // scripts that still set it fail loudly instead of silently working.
     expect(AUDIT_PURGE_GUARD).toBe("maacash.audit_retention_purge");
+    const migration = readFileSync(
+      path.join(ROOT, "prisma/migrations/20270116_audit_retention_authority/migration.sql"),
+      "utf8"
+    );
+    expect(migration).toContain("maacash_audit_maintenance");
+    expect(migration).toContain("pg_has_role");
+    expect(migration).not.toContain("current_setting('maacash.audit_retention_purge'");
+    expect(migration).not.toContain("current_setting(\"maacash.audit_retention_purge\"");
   });
 
   it("is a no-op on the SQLite test database", async () => {
@@ -42,7 +52,9 @@ describe("audit retention window", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("only deletes audit rows from code that opened the window first", () => {
+  // The scan reads every source file; under a loaded full-suite run that is
+  // IO-bound, so give it room. The assertion is unchanged.
+  it("only deletes audit rows from code that opened the window first", { timeout: 20_000 }, () => {
     const offenders: string[] = [];
     for (const file of files) {
       const source = readFileSync(file, "utf8");

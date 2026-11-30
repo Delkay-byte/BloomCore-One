@@ -151,7 +151,7 @@ describe("daily account correction maker-checker", () => {
     mockCookieStore.clear();
   });
 
-  it("keeps today's behaviour when no policy is configured", async () => {
+  it("requires an independent approval when no policy is configured", async () => {
     const { tenant, maker, account } = await seed();
     await setAdminSession(maker);
 
@@ -162,10 +162,13 @@ describe("daily account correction maker-checker", () => {
       await correctionToken(account.id, 0)
     );
 
-    expect(result.success).toBe(true);
-    expect(await prisma.financialApproval.count({ where: { tenantId: tenant.id } })).toBe(0);
-    const updated = await prisma.dailyAccount.findUniqueOrThrow({ where: { id: account.id } });
-    expect(updated.revisionCount).toBe(1);
+    // A day's cash account can never be rewritten by the person who owns it.
+    expect(result.success).toBe(false);
+    expect(result.requiresApproval).toBe(true);
+    expect(await prisma.financialApproval.count({ where: { tenantId: tenant.id } })).toBe(1);
+    const untouched = await prisma.dailyAccount.findUniqueOrThrow({ where: { id: account.id } });
+    expect(untouched.revisionCount).toBe(0);
+    expect(await prisma.dailyAccountRevision.count()).toBe(0);
   });
 
   it("holds the correction until a second administrator approves it", async () => {
@@ -342,9 +345,10 @@ describe("daily account correction maker-checker", () => {
     expect(await prisma.dailyAccountRevision.count()).toBe(0);
   });
 
-  it("only asks for review when the correction changes enough money", async () => {
+  it("still requires review below the configured amount floor", async () => {
     const { tenant, maker, account } = await seed();
-    // 100 GH₵ (10 000 pesewa) of combined cash/float movement.
+    // The owner set the review floor at 100 GH cedis; the floor can add work,
+    // it cannot remove the separation of duties.
     await policy(tenant.id, maker.id, { minAmountPesewa: 10_000, requiredApprovals: 1 });
     await setAdminSession(maker);
 
@@ -354,17 +358,9 @@ describe("daily account correction maker-checker", () => {
       "Small float correction after a minor data entry slip",
       await correctionToken(account.id, 0)
     );
-    expect(small.success).toBe(true);
-    expect(await prisma.financialApproval.count({ where: { tenantId: tenant.id } })).toBe(0);
-
-    const large = await correctDailyAccount(
-      account.id,
-      correctionForm("1135", "330"),
-      "Closing cash was understated by one thousand cedis",
-      await correctionToken(account.id, 1)
-    );
-    expect(large.success).toBe(false);
-    expect(large.requiresApproval).toBe(true);
+    expect(small.success).toBe(false);
+    expect(small.requiresApproval).toBe(true);
+    expect(await prisma.dailyAccountRevision.count()).toBe(0);
     expect(await prisma.financialApproval.count({ where: { tenantId: tenant.id } })).toBe(1);
   });
 });

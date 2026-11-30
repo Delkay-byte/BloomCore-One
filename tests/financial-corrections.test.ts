@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { prisma, cleanDatabase, createTestAdmin, createTestTenant, seedActiveSubscription } from "./setup";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -142,6 +143,11 @@ describe("financial corrections", () => {
   it("corrects a submitted daily account with an immutable snapshot and audit", async () => {
     const tenant = await createTestTenant();
     const admin = await createTestAdmin({ tenantId: tenant.id });
+    await allowSoleAdministratorException(
+      tenant.id,
+      admin.id,
+      "finance.daily_account.correct"
+    );
     await setAdminSession(admin);
 
     const location = await prisma.location.create({
@@ -231,6 +237,11 @@ describe("financial corrections", () => {
   it("rejects concurrent corrections from the same base version", async () => {
     const tenant = await createTestTenant();
     const admin = await createTestAdmin({ tenantId: tenant.id });
+    await allowSoleAdministratorException(
+      tenant.id,
+      admin.id,
+      "finance.daily_account.correct"
+    );
     await setAdminSession(admin);
     const location = await prisma.location.create({
       data: { tenantId: tenant.id, code: "COR-02", name: "Concurrent", status: "active" },
@@ -313,6 +324,11 @@ describe("financial corrections", () => {
     const tenantB = await createTestTenant({ name: "Correction Tenant B" });
     const adminA = await createTestAdmin({ tenantId: tenantA.id });
     const adminB = await createTestAdmin({ tenantId: tenantB.id });
+    await allowSoleAdministratorException(
+      tenantA.id,
+      adminA.id,
+      "finance.daily_account.correct"
+    );
     await setAdminSession(adminA);
 
     const location = await prisma.location.create({

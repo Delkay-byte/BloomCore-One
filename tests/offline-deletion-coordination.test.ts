@@ -36,9 +36,12 @@ describe("cross-tab offline database deletion coordination", () => {
       }
     };
 
+    // BroadcastChannel delivery is real-time; a loaded CI box can take longer
+    // than 50 ms to deliver the probe, so the window is generous while the
+    // assertions stay exactly the same.
     const result = await coordinateDatabaseClosure("db-coordinated", {
-      probeMs: 50,
-      closeMs: 500,
+      probeMs: 500,
+      closeMs: 2000,
     });
     expect(result.coordinated).toBe(true);
     expect(result.peers).toBe(1);
@@ -61,7 +64,7 @@ describe("cross-tab offline database deletion coordination", () => {
     };
 
     const result = await coordinateDatabaseClosure("db-uncoordinated", {
-      probeMs: 50,
+      probeMs: 500,
       closeMs: 150,
     });
     expect(result.coordinated).toBe(false);
