@@ -232,3 +232,22 @@ real workflows for withdrawal, contribution reversal and remittance reversal.
 This is operational evidence, not business evidence. No scores are increased:
 the canonical scorecard remains 0 GREEN, 14 AMBER, 3 RED, 60/85 (70.6%). Phase 2
 is not COMPLETE.
+
+## 11. Operational closure after commit `171d329`
+
+Section 9.5 recorded three workflows as path-complete but not yet exercised in
+the UI. That status is superseded by the results below. No seed data was reset.
+
+| Workflow | Actual UI result |
+| --- | --- |
+| `branch.transfer.approve` | New Accra → Kumasi cash transfer of GH₵20 created by maker, approved by independent approver with bound step-up on `/admin/transfers`, dispatched by `qa-supervisor-1`, received by `qa-supervisor-2`, and completed. Source branch position shows GH₵180 after the transfer. |
+| `finance.daily_account.correct` | Incremental daily account `cmx3pyzm2001otguav0l0smc8` created and submitted with opening 100/50 and closing 90/60; maker corrected closing cash to 95 through `/admin/history/[id]/correct`; independent approver applied it from the queue. Corrected value persisted as GH₵95. |
+| `susu.withdrawal.reverse` | Fresh reversal requested from `/susu/admin/withdrawals` against a completed withdrawal, with reason and bound step-up; independent approver applied it from the queue. Reversal row linked to the original. |
+
+Commission reversal and reconciliation adjustment were also exercised in fresh
+maker/approver sessions; see `docs/testing/PHASE2-WORKFLOW-COMPLETION-REPORT.md`.
+Final QA counts: 1 commission reversal, 1 applied reconciliation adjustment,
+1 completed branch transfer, 1 corrected daily account, 1 withdrawal reversal,
+7 consumed approvals and 994 audit rows. No unexplained difference was found.
+Cross-tenant live tests, external HTTPS deployment and owner thresholds remain
+outstanding. Scores remain unchanged.

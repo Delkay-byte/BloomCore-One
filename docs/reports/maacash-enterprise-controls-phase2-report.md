@@ -130,11 +130,14 @@ database and ran the guarded generator against it. Seed batch
 `QA-DEMO:standard:qa-demo-tenant` now exists in `maacash_qa`, and the Phase 2
 build is reachable at loopback `http://localhost:3102`. Separate maker and
 independent approver accounts completed real withdrawal, contribution-reversal
-and remittance-reversal workflows. Full evidence is in
-`docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md`. External HTTPS
-deployment remains blocked, and commission reversal and reconciliation
-adjustment have no request UI, so overall operational acceptance is still not
-complete. No business evidence is claimed.
+and remittance-reversal workflows. A later workflow-completion session added the
+missing commission-reversal, reconciliation-adjustment and branch-transfer
+approval paths and exercised all five outstanding workflows through real maker,
+independent approver and worker sessions. Full evidence is in
+`docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md` and
+`docs/testing/PHASE2-WORKFLOW-COMPLETION-REPORT.md`. External HTTPS deployment,
+cross-tenant live tests and owner thresholds remain outstanding. No business
+evidence is claimed.
 
 Owner-facing provisioning requirements are recorded in
 `docs/testing/QA-ENVIRONMENT-SETUP.md`: isolated application and database,
