@@ -236,8 +236,10 @@ reported GREEN on engineering evidence alone while operational proof is blocked.
   `87890fb7850eb6d816209ddbc0c0a53a0e10b323`, PR #77 open and unmerged; all six
   CI checks pass.
 - Phase 2 branch: `feat/maacash-enterprise-controls-phase2`, cut from that head.
-- Stacked PR target: the Phase 1 programme branch, not `main`. PR link and final
-  head SHA recorded in the closing commit.
+- Phase 2 head at push: `3dfb2ea81aafb20210f27e2c8da2a13642e402c8`.
+- Stacked PR: [#78](https://github.com/Delkay-byte/BloomCore-One/pull/78),
+  base `feat/maacash-enterprise-controls-phase0-phase1`, open and unmerged. It
+  explicitly depends on PR #77. No PR targets `main`.
 - No merge, no force-push, no history rewrite, no production migration, no
   production deployment and no real financial transaction.
 
