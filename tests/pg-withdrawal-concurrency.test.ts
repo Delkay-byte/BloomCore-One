@@ -12,6 +12,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { createPrismaClient } from "@/lib/prisma-client";
+import { openAuditRetentionWindow } from "@/lib/audit-retention";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -45,8 +47,12 @@ let grantSeq = 0;
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET!);
 
 async function resetDatabase() {
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","StepUpGrant","MfaRecoveryCode","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
+  // Audit rows are append-only on PostgreSQL: the retention window is the
+  // sanctioned maintenance path and is scoped to this transaction.
+  await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    await tx.$executeRawUnsafe(`
+      TRUNCATE TABLE "FoundingAllocation","TenantNotification","ZeliUsagePeriod","AccountEnquiry","FinancialApproval","PlatformApprovalRequest","SecurityAlert","SecurityEventRecord","StepUpGrant","MfaRecoveryCode","AccountRecoveryRequest","SessionRecord","TabCredential","TabProofNonce","MfaChallengeUse","TurnstileTokenUse",
       "AuthThrottle","RateLimitCounter","PlatformAuditLog","PlatformSuperAdmin",
       "OfflineTransaction","DeviceEnrollment","PasswordResetToken","AuditLog",
       "CustomerImportRowEvent","CustomerImportRow","CustomerImportBatch",
@@ -54,7 +60,8 @@ async function resetDatabase() {
       "Withdrawal","Contribution","SusuCycle","SusuAccount","CollectorRemittance",
       "CollectorCustomerAssignment","Collector","Customer","Location","User",
       "BusinessTenant" CASCADE
-  `);
+    `);
+  });
 }
 
 async function seed() {
@@ -111,6 +118,10 @@ async function seed() {
       susuEnabled: true,
     },
   });
+  // A single-administrator business may still post, but only through the
+  // owner-authored exception. The concurrency property under test is the
+  // posting itself, so the exception is configured explicitly here.
+  await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
   const customer = await prisma.customer.create({
     data: {
       tenantId: tenant.id,
@@ -203,8 +214,18 @@ describe("PostgreSQL concurrent withdrawals", () => {
     const [grantA, grantB] = [await grant("8000"), await grant("8000")];
 
     const [first, second] = await Promise.all([
-      processWithdrawal({ accountId: account.id, requestedAmount: 80, stepUpToken: grantA }),
-      processWithdrawal({ accountId: account.id, requestedAmount: 80, stepUpToken: grantB }),
+      processWithdrawal({
+        accountId: account.id,
+        requestedAmount: 80,
+        notes: "Sole administrator exception: concurrent withdrawal probe",
+        stepUpToken: grantA,
+      }),
+      processWithdrawal({
+        accountId: account.id,
+        requestedAmount: 80,
+        notes: "Sole administrator exception: concurrent withdrawal probe",
+        stepUpToken: grantB,
+      }),
     ]);
 
     const successes = [first, second].filter((r) => r.success);
@@ -267,12 +288,14 @@ describe("PostgreSQL concurrent withdrawals", () => {
         accountId: account.id,
         requestedAmount: 20,
         idempotencyKey: key,
+        notes: "Sole administrator exception: retried withdrawal probe",
         stepUpToken: grantA,
       }),
       processWithdrawal({
         accountId: account.id,
         requestedAmount: 20,
         idempotencyKey: key,
+        notes: "Sole administrator exception: retried withdrawal probe",
         stepUpToken: grantB,
       }),
     ]);

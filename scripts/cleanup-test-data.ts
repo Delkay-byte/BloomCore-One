@@ -1,4 +1,5 @@
 import { createPrismaClient } from "../src/lib/prisma-client";
+import { openAuditRetentionWindow } from "../src/lib/audit-retention";
 
 const prisma = createPrismaClient();
 
@@ -90,10 +91,15 @@ async function main() {
   console.log(`  ✓ Device Enrollments deleted: ${delDevices.count}`);
   totalDeleted += delDevices.count;
 
-  // 3.4. Audit Logs (test-related, preserve admin security events if any)
-  // Delete all audit logs since there are 0 admin audit logs in test data
-  const delAuditLogs = await prisma.auditLog.deleteMany({});
-  console.log(`  ✓ Audit Logs deleted: ${delAuditLogs.count}`);
+  // 3.4. Audit Logs
+  // PostgreSQL makes audit rows append-only. A test-data reset is the sanctioned
+  // retention window, opened per transaction with SET LOCAL so the permission
+  // cannot leak into another connection's next request.
+  const delAuditLogs = await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    return tx.auditLog.deleteMany({});
+  });
+  console.log(`  ✓ Audit Logs deleted (retention window): ${delAuditLogs.count}`);
   totalDeleted += delAuditLogs.count;
 
   // 3.5. Contribution Allocations (FK → Contribution, onDelete: Cascade)

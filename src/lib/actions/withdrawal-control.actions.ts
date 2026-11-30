@@ -299,12 +299,15 @@ export async function payWithdrawalRequest(input: {
     const evaluation = evaluateWithdrawalPolicy(policy, request.amountPesewa);
     if (!evaluation.allowed) return { success: false, error: evaluation.reason };
 
+    // Paying with your own approval is one person wearing two hats, whichever
+    // way the branch policy is set. The core financial-control floor also
+    // refuses it, so it is enforced before any claim is taken.
+    if (request.approvals.some((a) => a.status === "approved" && a.approverId === ctx.userId)) {
+      return { success: false, error: "The approver cannot also pay this withdrawal." };
+    }
     if (evaluation.requiresIndependentPayment) {
       if (request.requestedById === ctx.userId) {
         return { success: false, error: "The requester cannot pay this withdrawal." };
-      }
-      if (request.approvals.some((a) => a.status === "approved" && a.approverId === ctx.userId)) {
-        return { success: false, error: "The approver cannot also pay this withdrawal." };
       }
     }
 
@@ -387,7 +390,12 @@ export async function payWithdrawalRequest(input: {
         return { success: false, error: result.error };
       }
       const withdrawal = await db.withdrawal.findUnique({
-        where: { referenceId: `WDR-${request.reference}` },
+        where: {
+          tenantId_referenceId: {
+            tenantId: ctx.tenantId,
+            referenceId: `WDR-${request.reference}`,
+          },
+        },
         select: { id: true },
       });
       await db.$transaction(async (tx) => {

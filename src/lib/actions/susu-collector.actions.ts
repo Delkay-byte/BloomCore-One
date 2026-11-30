@@ -523,6 +523,7 @@ export async function recordRemittance(params: {
     await createAuditLogTx(tx, {
       userId: ctx.userId,
       tenantId: ctx.tenantId,
+      branchId: remittance.branchId ?? null,
       action: "susu.remittance_recorded",
       entityType: "remittance",
       entityId: remittance.id,
@@ -652,7 +653,7 @@ export async function reverseRemittance(params: {
         tenantId: ctx.tenantId,
         action: "susu.remittance.reverse",
         targetId: original.id,
-        requesterId: ctx.userId,
+        actorId: ctx.userId,
       });
       if (!consumed) throw new Error("APPROVAL_INVALID");
     }
@@ -675,6 +676,7 @@ export async function reverseRemittance(params: {
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: original.branchId ?? null,
         action: "susu.remittance_reversed",
         entityType: "remittance",
         entityId: original.id,

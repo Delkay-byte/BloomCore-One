@@ -16,8 +16,15 @@ console.log(`Preparing disposable unit database: ${file}`);
 
 ensurePrismaClient("sqlite");
 
-execFileSync("npx", ["prisma", "db", "push", "--schema=prisma/schema.prisma"], {
-  stdio: "inherit",
-  env: { ...process.env, DATABASE_URL: url },
-  shell: true,
-});
+// The database is disposable, so a schema change that would "lose" test rows is
+// expected: the suite recreates its fixtures for every test. Without this flag
+// any future unique-constraint change would block the whole suite.
+execFileSync(
+  "npx",
+  ["prisma", "db", "push", "--accept-data-loss", "--schema=prisma/schema.prisma"],
+  {
+    stdio: "inherit",
+    env: { ...process.env, DATABASE_URL: url },
+    shell: true,
+  }
+);

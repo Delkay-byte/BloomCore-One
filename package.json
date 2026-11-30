@@ -29,7 +29,10 @@
     "test:prepare": "node scripts/prepare-unit-db.mjs",
     "pretest": "node scripts/prepare-unit-db.mjs",
     "test:pg": "node scripts/prepare-pg-db.mjs && vitest run --config vitest.pg.config.ts",
-    "test:release": "node scripts/verify-release.mjs"
+    "test:release": "node scripts/verify-release.mjs",
+    "demo:qa": "tsx scripts/demo/generate-qa-data.ts",
+    "demo:qa:apply": "tsx scripts/demo/generate-qa-data.ts --apply",
+    "demo:qa:reset": "tsx scripts/demo/generate-qa-data.ts --reset --apply"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.10.1",

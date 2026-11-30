@@ -33,6 +33,17 @@ import {
 } from "@/lib/momo-reconciliation";
 import { createAuditLogTx } from "@/lib/audit";
 import {
+  consumeFinancialApproval,
+  decideDualControl,
+  recordSingleAdministratorExceptionTx,
+  type ApprovalContext,
+} from "@/lib/security/dual-control";
+import {
+  resolveControlDecision,
+  serializePolicyVersionIds,
+} from "@/lib/finance/control-policy";
+import { operationFingerprint } from "@/lib/finance/operation-fingerprint";
+import {
   ledgerSummaryForAccount,
   latestPriorDailyAccount,
   resolveOpeningCarryForward,
@@ -44,6 +55,9 @@ export interface ActionResponse {
   success: boolean;
   error?: string;
   data?: unknown;
+  /** Set when the correction is waiting for a second administrator. */
+  requiresApproval?: boolean;
+  approvalId?: string;
 }
 
 /**
@@ -435,7 +449,8 @@ export async function correctDailyAccount(
   accountId: string,
   formData: FormData,
   reasonInput: string,
-  stepUpToken?: string
+  stepUpToken?: string,
+  approvalId?: string
 ): Promise<ActionResponse> {
   const ctx = await requireTenantAdminMomo();
   const session = await getAdminSession();
@@ -564,6 +579,98 @@ export async function correctDailyAccount(
     })),
   };
 
+  // The exact values the administrator asked to save. The approver applies
+  // these figures, never a re-derived set, so a second person approves exactly
+  // what the first person proposed.
+  const correctionPayload = {
+    accountId,
+    expectedRevision: account.revisionCount,
+    reason,
+    figures: {
+      openingMomoFloat: parsed.openingMomoFloat,
+      openingCash: parsed.openingCash,
+      totalAirtimeSold: parsed.totalAirtimeSold,
+      commission: parsed.commission,
+      debtsCollected: parsed.debtsCollected,
+      closingMomoFloat: parsed.closingMomoFloat,
+      closingCash: parsed.closingCash,
+    },
+    expenses: expenses.map((expense) => ({
+      description: expense.description,
+      amount: expense.amount,
+    })),
+    reconciliationNote,
+  };
+  const payloadSnapshot = JSON.stringify(correctionPayload);
+  const payloadHash = operationFingerprint(
+    "finance.daily_account.correct",
+    correctionPayload as unknown as Record<string, unknown>
+  );
+  // Financial magnitude of the correction: how much the cash and float
+  // positions move. Integer pesewa, so the threshold comparison is exact.
+  const magnitudePesewa =
+    Math.abs(Math.round((parsed.closingCash - Number(account.closingCash)) * 100)) +
+    Math.abs(
+      Math.round((parsed.closingMomoFloat - Number(account.closingMomoFloat)) * 100)
+    );
+
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "finance.daily_account.correct",
+    amountPesewa: magnitudePesewa,
+    branchId: account.locationId ?? null,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return {
+      success: false,
+      error: control.blockMessage ?? "This correction is blocked by policy.",
+    };
+  }
+  const policyVersionIds = serializePolicyVersionIds(control.policyVersionIds);
+
+  const approvalContext: ApprovalContext | null =
+    control.requiresApproval || control.singleAdministratorException
+      ? {
+          tenantId: ctx.tenantId,
+          action: "finance.daily_account.correct",
+          targetType: "dailyAccount",
+          targetId: accountId,
+          scopeBranchId: account.locationId ?? null,
+          amountMinor: magnitudePesewa,
+          payloadHash,
+          payloadSnapshot,
+          policyVersionIds,
+          requestKey: payloadHash,
+          reason,
+          requesterId: ctx.userId,
+          singleAdministratorException: control.singleAdministratorException
+            ? "allow"
+            : "deny",
+        }
+      : null;
+
+  let exceptionUsed = false;
+  if (approvalContext) {
+    const dual = await decideDualControl(approvalContext, approvalId);
+    if (dual.kind === "denied") return { success: false, error: dual.error };
+    if (dual.kind === "pending") {
+      return {
+        success: false,
+        requiresApproval: true,
+        approvalId: dual.approvalId,
+        error:
+          "This correction needs approval from a different administrator before it is saved.",
+      };
+    }
+    exceptionUsed = dual.exceptionUsed;
+  } else if (approvalId) {
+    return {
+      success: false,
+      error: "This correction does not require an approval.",
+    };
+  }
+
   try {
     await db.$transaction(async (tx) => {
       const grant = await claimStepUpGrant(tx, {
@@ -577,6 +684,23 @@ export async function correctDailyAccount(
         context: { version: account.revisionCount },
       });
       if (!grant.ok) throw new StepUpDeniedError(grant.error);
+
+      if (approvalContext) {
+        if (exceptionUsed) {
+          await recordSingleAdministratorExceptionTx(tx, approvalContext);
+        } else {
+          const consumed = await consumeFinancialApproval(tx, approvalId!, {
+            tenantId: ctx.tenantId,
+            action: "finance.daily_account.correct",
+            targetId: accountId,
+            actorId: ctx.userId,
+            amountMinor: magnitudePesewa,
+            payloadHash,
+            scopeBranchId: account.locationId ?? null,
+          });
+          if (!consumed) throw new Error("APPROVAL_INVALID");
+        }
+      }
 
       await tx.dailyAccountRevision.create({
         data: {
@@ -627,6 +751,7 @@ export async function correctDailyAccount(
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: account.locationId ?? null,
         action: "daily_account.corrected",
         entityType: "dailyAccount",
         entityId: accountId,
@@ -638,12 +763,30 @@ export async function correctDailyAccount(
           difference: reconciled.difference,
           differenceStatus: reconciled.differenceStatus,
           previousSnapshotVersion: version,
+          approvalId:
+            approvalContext && !exceptionUsed ? approvalId ?? null : null,
+          approvalException: exceptionUsed,
+          // The administrator who applied the approval, and the one who asked
+          // for it. On the direct path both are the acting administrator.
+          approvedBy:
+            approvalContext && !exceptionUsed ? ctx.userId : null,
+          requestedBy: approvalContext ? approvalContext.requesterId : ctx.userId,
+          payloadHash,
+          policyVersionIds,
+          policyRiskCategory: control.riskCategory,
         },
       });
     });
   } catch (error) {
     if (error instanceof StepUpDeniedError) {
       return { success: false, error: error.message };
+    }
+    if (error instanceof Error && error.message === "APPROVAL_INVALID") {
+      return {
+        success: false,
+        error:
+          "This approval can no longer be applied. It may have expired, been used already, or the correction changed since it was approved.",
+      };
     }
     if (
       (error instanceof Error && error.message === "CORRECTION_CONFLICT") ||
@@ -665,6 +808,96 @@ export async function correctDailyAccount(
   revalidatePath("/admin/reports");
   revalidatePath("/admin/dashboard");
   return { success: true, data: { version } };
+}
+
+interface CorrectionPayload {
+  accountId: string;
+  expectedRevision: number;
+  reason: string;
+  figures: {
+    openingMomoFloat: number;
+    openingCash: number;
+    totalAirtimeSold: number;
+    commission: number;
+    debtsCollected: number;
+    closingMomoFloat: number;
+    closingCash: number;
+  };
+  expenses: Array<{ description: string; amount: number }>;
+  reconciliationNote: string | null;
+}
+
+/**
+ * Apply an approved daily-account correction.
+ *
+ * The approver does not retype the figures. The maker's exact values were
+ * captured as a canonical payload when the approval was requested; this rebuilds
+ * the form from that payload and runs the single correction implementation with
+ * the approval id.
+ *
+ * Three independent checks must all pass:
+ *  - the recomputed payload fingerprint must equal the stored approval hash,
+ *  - the account revision must still be the one that was approved,
+ *  - the approval must be approved, unexpired, unclaimed and confirmed by this
+ *    administrator.
+ */
+export async function correctDailyAccountWithApproval(input: {
+  approvalId: string;
+  stepUpToken?: string;
+}): Promise<ActionResponse> {
+  const ctx = await requireTenantAdminMomo();
+  const approval = await db.financialApproval.findFirst({
+    where: {
+      id: input.approvalId,
+      tenantId: ctx.tenantId,
+      action: "finance.daily_account.correct",
+    },
+    select: { id: true, payloadSnapshot: true },
+  });
+  if (!approval) return { success: false, error: "Approval request not found." };
+  if (!approval.payloadSnapshot) {
+    return {
+      success: false,
+      error: "This correction has no stored figures. Request a new approval.",
+    };
+  }
+
+  let payload: CorrectionPayload;
+  try {
+    payload = JSON.parse(approval.payloadSnapshot) as CorrectionPayload;
+  } catch {
+    return {
+      success: false,
+      error: "This correction's stored figures are unreadable. Request a new approval.",
+    };
+  }
+  if (!payload || typeof payload.accountId !== "string") {
+    return {
+      success: false,
+      error: "This correction's stored figures are incomplete. Request a new approval.",
+    };
+  }
+
+  const form = new FormData();
+  form.set("openingMomoFloat", String(payload.figures.openingMomoFloat));
+  form.set("openingCash", String(payload.figures.openingCash));
+  form.set("totalAirtimeSold", String(payload.figures.totalAirtimeSold));
+  form.set("commission", String(payload.figures.commission));
+  form.set("debtsCollected", String(payload.figures.debtsCollected));
+  form.set("closingMomoFloat", String(payload.figures.closingMomoFloat));
+  form.set("closingCash", String(payload.figures.closingCash));
+  form.set("expenses", JSON.stringify(payload.expenses ?? []));
+  if (payload.reconciliationNote) {
+    form.set("reconciliationNote", payload.reconciliationNote);
+  }
+
+  return correctDailyAccount(
+    payload.accountId,
+    form,
+    payload.reason,
+    input.stepUpToken,
+    approval.id
+  );
 }
 
 export async function submitDailyAccount(

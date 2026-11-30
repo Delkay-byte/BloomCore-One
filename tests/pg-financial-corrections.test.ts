@@ -25,6 +25,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { correctDailyAccount } from "@/lib/actions/daily-account.actions";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 import { recordRemittance, reverseRemittance } from "@/lib/actions/susu-collector.actions";
 import {
   hashStepUpToken,
@@ -173,6 +174,9 @@ describe("PostgreSQL financial corrections", () => {
 
   it("allows only one concurrent daily-account correction", async () => {
     const { tenant, admin, sessionIat } = await seedTenant();
+    // One administrator: the owner-authored exception is the only route that
+    // may post. The race under test is the correction, not dual control.
+    await allowSoleAdministratorException(tenant.id, admin.id, "finance.daily_account.correct");
     const location = await prisma.location.create({
       data: { tenantId: tenant.id, code: "PG-COR-01", name: "PG Location", status: "active" },
     });

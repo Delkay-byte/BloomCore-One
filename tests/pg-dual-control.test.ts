@@ -56,7 +56,7 @@ describe("financial approval consumption on PostgreSQL", () => {
       tenantId: tenant.id,
       action: ACTION,
       targetId: approval.targetId,
-      requesterId: "approver-admin",
+      actorId: "approver-admin",
     };
 
     const results = await Promise.all(
@@ -81,7 +81,7 @@ describe("financial approval consumption on PostgreSQL", () => {
         tenantId: tenant.id,
         action: ACTION,
         targetId: "a-different-contribution",
-        requesterId: "approver-admin",
+        actorId: "approver-admin",
       })
     );
     expect(wrongTarget).toBe(false);
@@ -91,7 +91,7 @@ describe("financial approval consumption on PostgreSQL", () => {
         tenantId: tenant.id,
         action: ACTION,
         targetId: approval.targetId,
-        requesterId: "someone-else",
+        actorId: "someone-else",
       })
     );
     expect(wrongApprover).toBe(false);
@@ -114,7 +114,7 @@ describe("financial approval consumption on PostgreSQL", () => {
         tenantId: tenant.id,
         action: ACTION,
         targetId: approval.targetId,
-        requesterId: "approver-admin",
+        actorId: "approver-admin",
       })
     );
     expect(result).toBe(false);

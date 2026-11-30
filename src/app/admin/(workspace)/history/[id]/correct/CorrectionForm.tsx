@@ -184,6 +184,16 @@ export default function CorrectionForm({
         reason,
         stepUpToken
       );
+      if (result.requiresApproval) {
+        // Held for a different administrator; nothing is posted yet.
+        setSuccess(
+          "Queued for a second administrator. This correction posts only after a different administrator approves it in Susu → Approvals."
+        );
+        setShowReauth(false);
+        setPendingCorrection(null);
+        router.refresh();
+        return;
+      }
       if (!result.success) {
         setError(result.error ?? "The correction could not be saved.");
         return;

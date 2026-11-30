@@ -369,6 +369,9 @@ export async function recordContribution(params: {
     await createAuditLogTx(tx, {
       userId: ctx.userId,
       tenantId: ctx.tenantId,
+      // Branch attribution: a contribution belongs to the branch that owns the
+      // money, not to whichever branch the reporting screen happens to show.
+      branchId: effectiveBranchId ?? null,
       action: "susu.contribution_recorded",
       entityType: "contribution",
       entityId: contribution.id,

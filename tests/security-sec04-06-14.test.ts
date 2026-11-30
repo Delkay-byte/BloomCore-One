@@ -15,6 +15,7 @@ import {
   createTestCustomer,
   createTestTenant,
 } from "./setup";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -136,11 +137,13 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     await setAdminSession(admin);
 
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
     });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/reauthentication/i);
@@ -165,11 +168,13 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04A");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     const token = await grant(account.id, "2000");
 
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 10,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
     });
     expect(result.success).toBe(false);
@@ -181,11 +186,13 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04B");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     const token = await grant(account.id, "2000");
 
     const first = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
       idempotencyKey: "sec04-first-use",
     });
@@ -194,6 +201,7 @@ describe("SEC-04 server-side step-up grants", () => {
     const replay = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
       idempotencyKey: "sec04-second-use",
     });
@@ -206,6 +214,7 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04C");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     const token = await grant(account.id, "2000");
     await prisma.stepUpGrant.updateMany({
       where: { tokenHash: hashStepUpToken(token) },
@@ -215,6 +224,7 @@ describe("SEC-04 server-side step-up grants", () => {
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
     });
     expect(result.success).toBe(false);
@@ -225,6 +235,7 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04D");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     const token = await grant(account.id, "2000");
     // A different sign-in (different iat) cannot use the first session's grant.
     await setAdminSession(admin);
@@ -249,6 +260,7 @@ describe("SEC-04 server-side step-up grants", () => {
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
     });
     expect(result.success).toBe(false);
@@ -278,10 +290,12 @@ describe("SEC-04 server-side step-up grants", () => {
     const admin = await createTestAdmin();
     const { account, cycle } = await createTestCustomer(admin.id, 10, "S04E");
     await seedBalance(admin.id, admin.tenantId!, account.id, cycle.id);
+    await allowSoleAdministratorException(admin.tenantId!, admin.id, "susu.withdrawal");
     const token = await grant(account.id, "2000");
     const result = await processWithdrawal({
       accountId: account.id,
       requestedAmount: 20,
+      notes: "Owner authorised sole-administrator exception.",
       stepUpToken: token,
     });
     expect(result.success).toBe(true);

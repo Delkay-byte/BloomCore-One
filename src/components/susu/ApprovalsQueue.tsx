@@ -42,6 +42,9 @@ export default function ApprovalsQueue({ initial }: { initial: ApprovalRow[] }) 
         purpose: row.action as StepUpPurpose,
         targetType: row.targetType,
         targetId: row.targetId,
+        // The grant is bound to the operation's own context (withdrawal amount,
+        // account revision). Omitting it made the approval unusable.
+        context: row.stepUpContext ?? undefined,
       });
       if (!stepUp.success) {
         setError(stepUp.error || "Could not confirm your password.");

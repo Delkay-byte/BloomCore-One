@@ -20,11 +20,28 @@ import {
 } from "@/lib/security/step-up";
 import { stepUpSessionBinding, type StepUpPurpose } from "@/lib/security/step-up";
 import { resolveBranchScope, resolveWriteBranch, isBranchlessTenant } from "@/lib/branch";
+import {
+  consumeFinancialApproval,
+  decideDualControl,
+  findIndependentDomainApproval,
+  recordIndependentDomainApprovalTx,
+  recordSingleAdministratorExceptionTx,
+  type ApprovalContext,
+  type DomainApprovalEvidence,
+} from "@/lib/security/dual-control";
+import {
+  resolveControlDecision,
+  serializePolicyVersionIds,
+} from "@/lib/finance/control-policy";
+import { operationFingerprint } from "@/lib/finance/operation-fingerprint";
 
 export interface ActionResponse {
   success: boolean;
   error?: string;
   data?: unknown;
+  /** Set when the operation is waiting for a second administrator. */
+  requiresApproval?: boolean;
+  approvalId?: string;
 }
 
 /**
@@ -36,6 +53,34 @@ function calculateCycleBalance(
   commissions: number
 ): number {
   return contributions - withdrawals - commissions;
+}
+
+/**
+ * Today's completed withdrawal total in integer pesewa, counted from 00:00 UTC.
+ *
+ * A daily cap is a hard control, so an unprovable total returns `null` and the
+ * policy engine fails closed rather than assuming zero has been spent.
+ */
+async function withdrawalsTodayPesewa(
+  tenantId: string,
+  branchId: string | null
+): Promise<number | null> {
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  try {
+    const aggregate = await db.withdrawal.aggregate({
+      where: {
+        tenantId,
+        ...(branchId ? { branchId } : {}),
+        status: "completed",
+        createdAt: { gte: start },
+      },
+      _sum: { netAmount: true },
+    });
+    return Math.round(Number(aggregate._sum.netAmount ?? 0) * 100);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -57,8 +102,19 @@ export async function processWithdrawal(params: {
   stepUpToken?: string;
   /** Branch responsible for the payment; verified against server-side scope. */
   branchId?: string;
+  /**
+   * The exact reference of the operation already approved by a second
+   * administrator. Used only when applying an approval, so the recomputed
+   * payload fingerprint matches the approved one.
+   */
+  referenceIdOverride?: string;
   /** Phase 4: purpose-bound step-up for a distinct payment action. */
   stepUpPurpose?: StepUpPurpose;
+  /**
+   * Second-administrator approval to apply. The approval is bound to this exact
+   * account, amount, branch and payload fingerprint and is consumed once.
+   */
+  approvalId?: string;
   /** Phase 4: payment evidence recorded on the withdrawal itself. */
   payment?: {
     requestId?: string;
@@ -74,7 +130,18 @@ export async function processWithdrawal(params: {
 }): Promise<ActionResponse> {
   const ctx = await requireTenantAdminSusu();
 
-  const { accountId, requestedAmount, notes, idempotencyKey, stepUpToken, branchId, stepUpPurpose, payment } = params;
+  const {
+    accountId,
+    requestedAmount,
+    notes,
+    idempotencyKey,
+    stepUpToken,
+    branchId,
+    stepUpPurpose,
+    payment,
+    approvalId,
+    referenceIdOverride,
+  } = params;
   const session = await getAdminSession();
 
   // Monetary validation: finite, positive, at most two decimal places.
@@ -109,10 +176,17 @@ export async function processWithdrawal(params: {
     };
   }
 
+  // Durable request identity. The caller's key is stable across retries of the
+  // same intended withdrawal; a customer-request payment carries a stable
+  // request id of its own. Only a caller that supplies neither gets a fresh
+  // identity, which is the legacy path for scripts and older clients.
+  const requestKey = idempotencyKey?.trim() || payment?.requestId || null;
   const referenceId =
-    idempotencyKey && /^[A-Za-z0-9:_-]{8,120}$/.test(idempotencyKey)
-      ? `WDR-${idempotencyKey}`
-      : `WDR-${randomBytes(8).toString("hex")}`;
+    referenceIdOverride && /^WDR-[A-Za-z0-9:_-]{8,120}$/.test(referenceIdOverride)
+      ? referenceIdOverride
+      : requestKey && /^[A-Za-z0-9:_-]{8,120}$/.test(requestKey)
+        ? `WDR-${requestKey}`
+        : `WDR-${randomBytes(8).toString("hex")}`;
 
   // TENANT SCOPED account fetch.
   const account = await db.susuAccount.findFirst({
@@ -143,6 +217,116 @@ export async function processWithdrawal(params: {
     };
   }
 
+  const amountMinor = Math.round(amount * 100);
+
+  // Unified control decision (Phase 1, C3). Nothing here is hard-coded: the
+  // tenant's effective policy decides direct posting, a fresh step-up, an
+  // independent approval, or a hard block.
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "susu.withdrawal",
+    amountPesewa: amountMinor,
+    branchId: responsibleBranchId,
+    actorId: ctx.userId,
+    dailySpentPesewa: await withdrawalsTodayPesewa(
+      ctx.tenantId,
+      responsibleBranchId
+    ),
+  });
+  if (control.blocked) {
+    return {
+      success: false,
+      error: control.blockMessage ?? "This withdrawal is blocked by policy.",
+    };
+  }
+
+  // A sole-administrator exception is the one route that posts money without a
+  // second person. It is only available where an owner-authored policy allows
+  // it, and it must carry a written reason the owner will read.
+  if (control.singleAdministratorException && (notes?.trim().length ?? 0) < 10) {
+    return {
+      success: false,
+      error:
+        "This business has a single administrator. A sole-administrator exception needs a written reason of at least 10 characters.",
+    };
+  }
+
+  // Bind the decision to the exact operation. A later approval for a different
+  // amount, account or branch cannot be replayed against this one.
+  const payloadHash = operationFingerprint("susu.withdrawal", {
+    tenantId: ctx.tenantId,
+    accountId: account.id,
+    amountMinor,
+    commissionBasisPesewa: Math.round(dailyContribution * 100),
+    branchId: responsibleBranchId,
+    referenceId,
+    requestId: payment?.requestId ?? null,
+  });
+  const policyVersionIds = serializePolicyVersionIds(control.policyVersionIds);
+
+  const approvalContext: ApprovalContext | null =
+    control.requiresApproval || control.singleAdministratorException
+      ? {
+          tenantId: ctx.tenantId,
+          action: "susu.withdrawal",
+          targetType: "susuAccount",
+          targetId: account.id,
+          scopeBranchId: responsibleBranchId,
+          amountMinor,
+          payloadHash,
+          policyVersionIds,
+          requestKey: referenceId,
+          reason: notes?.trim() || "Susu withdrawal",
+          requesterId: ctx.userId,
+          singleAdministratorException: control.singleAdministratorException
+            ? "allow"
+            : "deny",
+        }
+      : null;
+
+  // Phase 4: an approved customer withdrawal request carries a real independent
+  // approval from a different administrator. It is re-read from the database
+  // here, and again inside the posting transaction, so the floor is never
+  // satisfied by a parameter the caller controls.
+  const domainEvidence: DomainApprovalEvidence | null =
+    approvalContext && !approvalId && payment?.requestId
+      ? {
+          requestId: payment.requestId,
+          accountId: account.id,
+          amountMinor,
+          actorId: ctx.userId,
+          branchId: responsibleBranchId,
+        }
+      : null;
+  const domainApproval = domainEvidence
+    ? await findIndependentDomainApproval(db, ctx.tenantId, domainEvidence)
+    : null;
+
+  let exceptionUsed = false;
+  if (approvalContext) {
+    if (domainApproval) {
+      // Consumed inside the transaction, like any other approval.
+    } else {
+      const dual = await decideDualControl(approvalContext, approvalId);
+      if (dual.kind === "denied") return { success: false, error: dual.error };
+      if (dual.kind === "pending") {
+        return {
+          success: false,
+          requiresApproval: true,
+          approvalId: dual.approvalId,
+          error:
+            "This withdrawal needs approval from a different administrator before it is posted.",
+        };
+      }
+      exceptionUsed = dual.exceptionUsed;
+    }
+  } else if (approvalId) {
+    return {
+      success: false,
+      error: "This withdrawal does not require an approval.",
+    };
+  }
+
   try {
     const result = await db.$transaction(async (tx) => {
       // SEC-04: consume the grant inside the same transaction as every balance
@@ -164,6 +348,36 @@ export async function processWithdrawal(params: {
 
       // Serialise balance changes for this account on PostgreSQL.
       await lockAccountForUpdate(tx, account.id);
+
+      // Maker-checker: consume the approval in the same transaction as the
+      // posting, or record the audited sole-administrator exception. Either way
+      // a committed withdrawal always has its control row.
+      if (approvalContext) {
+        if (exceptionUsed) {
+          await recordSingleAdministratorExceptionTx(tx, approvalContext);
+        } else if (domainEvidence) {
+          const verified = await findIndependentDomainApproval(
+            tx,
+            ctx.tenantId,
+            domainEvidence
+          );
+          if (!verified || verified.approvalId !== domainApproval?.approvalId) {
+            throw new Error("APPROVAL_INVALID");
+          }
+          await recordIndependentDomainApprovalTx(tx, approvalContext, verified);
+        } else {
+          const consumed = await consumeFinancialApproval(tx, approvalId!, {
+            tenantId: ctx.tenantId,
+            action: "susu.withdrawal",
+            targetId: account.id,
+            actorId: ctx.userId,
+            amountMinor,
+            payloadHash,
+            scopeBranchId: responsibleBranchId,
+          });
+          if (!consumed) throw new Error("APPROVAL_INVALID");
+        }
+      }
 
       // Re-read the cycle inside the transaction and claim the commission in a
       // single conditional update. Concurrent withdrawals cannot both charge it.
@@ -272,6 +486,9 @@ export async function processWithdrawal(params: {
           status: "completed",
           authorizedById: ctx.userId,
           referenceId,
+          payloadFingerprint: payloadHash,
+          policyVersionIds,
+          approvalId: approvalContext && !exceptionUsed ? approvalId ?? null : null,
           notes,
         },
       });
@@ -279,6 +496,9 @@ export async function processWithdrawal(params: {
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        // Branch attribution was previously dropped on this path, which made a
+        // branch-scoped withdrawal invisible in branch activity reporting.
+        branchId: responsibleBranchId,
         action: "susu.withdrawal_processed",
         entityType: "withdrawal",
         entityId: withdrawal.id,
@@ -289,6 +509,15 @@ export async function processWithdrawal(params: {
           netAmount: Number(withdrawal.netAmount),
           remainingBalance: Number(withdrawal.remainingBalance),
           referenceId,
+          approvalId: withdrawal.approvalId,
+          approvalException: exceptionUsed,
+          // Who actually applied the approval. On the maker-checker path this is
+          // the approving administrator, not the person who requested it.
+          approvedBy: approvalContext && !exceptionUsed ? ctx.userId : null,
+          requestedBy: approvalContext ? approvalContext.requesterId : ctx.userId,
+          payloadHash,
+          policyVersionIds,
+          policyRiskCategory: control.riskCategory,
         },
       });
 
@@ -326,12 +555,54 @@ export async function processWithdrawal(params: {
     if (error instanceof StepUpDeniedError) {
       return { success: false, error: error.message };
     }
+    if (error instanceof Error && error.message === "APPROVAL_INVALID") {
+      return {
+        success: false,
+        error:
+          "This approval can no longer be applied. It may have expired, been used already, or no longer matches this withdrawal.",
+      };
+    }
     if (
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
       (error as { code?: string }).code === "P2002"
     ) {
+      // Same request identity replayed: return the original posting when the
+      // financial substance is identical, and refuse when it is not.
+      const existing = await db.withdrawal.findFirst({
+        where: { tenantId: ctx.tenantId, referenceId },
+        select: {
+          id: true,
+          referenceId: true,
+          accountId: true,
+          requestedAmount: true,
+          netAmount: true,
+          commissionAmount: true,
+          remainingBalance: true,
+          payloadFingerprint: true,
+          createdAt: true,
+        },
+      });
+      if (existing) {
+        if (
+          existing.payloadFingerprint &&
+          payloadHash &&
+          existing.payloadFingerprint !== payloadHash
+        ) {
+          return {
+            success: false,
+            error:
+              "That request identity was already used for a different withdrawal. Reload the page and submit again.",
+          };
+        }
+        // A retry of the same intended withdrawal is not a second success:
+        // the administrator must see that the money already moved.
+        return {
+          success: false,
+          error: "This withdrawal was already processed. Reload the page to see it.",
+        };
+      }
       return {
         success: false,
         error: "This withdrawal was already processed.",

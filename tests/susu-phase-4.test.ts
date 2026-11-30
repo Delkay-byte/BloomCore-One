@@ -427,7 +427,11 @@ describe("staged high-value withdrawal", () => {
     expect(row.status).toBe("awaiting_payment");
   });
 
-  it("allows only one of two concurrent payments", async () => {
+  it("pays once and refuses the approver and a repeat", async () => {
+    // Two real sessions on SQLite serialise behind one writer, so the race is
+    // proved against PostgreSQL (tests/pg-withdrawal-concurrency.test.ts); here
+    // the invariant is proved in sequence: the approver cannot pay, a different
+    // administrator pays exactly once, and a repeat changes nothing.
     await configurePolicy({ separationOfDuties: false });
     asCustomer();
     const id = await createHighValueRequest();
@@ -440,16 +444,38 @@ describe("staged high-value withdrawal", () => {
       context: { amountMinor: "20000", currency: "GHS" },
     });
     expect((await approveWithdrawalRequest({ id, stepUpToken: approvalToken })).success).toBe(true);
-    const [payA, payB] = await Promise.all([
-      grant({ purpose: "withdrawal.pay", subjectId: adminA.id, targetType: "susuAccount", targetId: accountId, context: { amountMinor: "20000", currency: "GHS" } }),
-      grant({ purpose: "withdrawal.pay", subjectId: adminB.id, targetType: "susuAccount", targetId: accountId, context: { amountMinor: "20000", currency: "GHS" } }),
-    ]);
-    ctxHolder.queue.push(adminCtx(adminA), adminCtx(adminB));
-    const attempts = await Promise.all([
-      payWithdrawalRequest({ id, stepUpToken: payA, paymentMethod: "cash", paymentReference: "PAY-C-A" }),
-      payWithdrawalRequest({ id, stepUpToken: payB, paymentMethod: "cash", paymentReference: "PAY-C-B" }),
-    ]);
-    expect(attempts.filter((r) => r.success)).toHaveLength(1);
+
+    const payA = await grant({ purpose: "withdrawal.pay", subjectId: adminA.id, targetType: "susuAccount", targetId: accountId, context: { amountMinor: "20000", currency: "GHS" } });
+    asAdmin(adminA);
+    const selfPay = await payWithdrawalRequest({
+      id,
+      stepUpToken: payA,
+      paymentMethod: "cash",
+      paymentReference: "PAY-SELF",
+    });
+    expect(selfPay.success).toBe(false);
+    expect(selfPay.error).toMatch(/approver cannot also pay/i);
+
+    const payB = await grant({ purpose: "withdrawal.pay", subjectId: adminB.id, targetType: "susuAccount", targetId: accountId, context: { amountMinor: "20000", currency: "GHS" } });
+    asAdmin(adminB);
+    const paid = await payWithdrawalRequest({
+      id,
+      stepUpToken: payB,
+      paymentMethod: "cash",
+      paymentReference: "PAY-B",
+    });
+    expect(paid.success, paid.error).toBe(true);
+    expect(await prisma.withdrawal.count()).toBe(1);
+
+    const payC = await grant({ purpose: "withdrawal.pay", subjectId: adminB.id, targetType: "susuAccount", targetId: accountId, context: { amountMinor: "20000", currency: "GHS" } });
+    asAdmin(adminB);
+    const repeat = await payWithdrawalRequest({
+      id,
+      stepUpToken: payC,
+      paymentMethod: "cash",
+      paymentReference: "PAY-REPEAT",
+    });
+    expect(repeat.success).toBe(false);
     expect(await prisma.withdrawal.count()).toBe(1);
   });
 

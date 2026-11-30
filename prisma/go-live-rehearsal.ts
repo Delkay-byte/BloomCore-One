@@ -7,6 +7,7 @@
  * Usage: DATABASE_URL="postgresql://bik:..." npx tsx prisma/go-live-rehearsal.ts
  */
 import { createPrismaClient } from "../src/lib/prisma-client";
+import { openAuditRetentionWindow } from "../src/lib/audit-retention";
 
 import { PrismaClient } from '@prisma/client';
 
@@ -42,7 +43,12 @@ async function cleanup() {
   console.log('🧹 Cleaning up previous rehearsal data...\n');
   
   // Delete in reverse FK order
-  await prisma.$executeRaw`DELETE FROM "AuditLog" WHERE "entityId" LIKE 'rehearsal-%' OR "details" LIKE '%rehearsal%'`;
+  // Rehearsal rows are removed inside the sanctioned retention window, because
+  // audit rows are append-only at the database level.
+  await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    await tx.$executeRaw`DELETE FROM "AuditLog" WHERE "entityId" LIKE 'rehearsal-%' OR "details" LIKE '%rehearsal%'`;
+  });
   await prisma.$executeRaw`DELETE FROM "Commission" WHERE "accountId" IN (SELECT id FROM "SusuAccount" WHERE "accountId" LIKE 'REH%')`;
   await prisma.$executeRaw`DELETE FROM "CardFee" WHERE "accountId" IN (SELECT id FROM "SusuAccount" WHERE "accountId" LIKE 'REH%')`;
   await prisma.$executeRaw`DELETE FROM "Withdrawal" WHERE "accountId" IN (SELECT id FROM "SusuAccount" WHERE "accountId" LIKE 'REH%')`;

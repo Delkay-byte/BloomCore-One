@@ -12,6 +12,7 @@ import {
   type CustomerDashboardData,
   type RawCustomerDashboard,
 } from "@/lib/customer-dashboard";
+import AgreementNoticeCard from "@/components/agreements/AgreementNoticeCard";
 
 interface AccountChoice {
   id: string;
@@ -144,6 +145,8 @@ export default function CustomerDashboardPage() {
           <Sparkles size={13} aria-hidden /> Ask Zeli about my savings
         </Link>
       </div>
+
+      <AgreementNoticeCard />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card border-l-4 border-l-green-500">

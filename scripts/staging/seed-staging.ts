@@ -186,7 +186,9 @@ async function main() {
       { ref: `STG-${tenantInfo.code}-CON-2`, amount: 80, day: 1 },
     ];
     for (const item of contributions) {
-      const existing = await prisma.contribution.findUnique({ where: { referenceId: item.ref } });
+      const existing = await prisma.contribution.findFirst({
+        where: { tenantId: tenant.id, referenceId: item.ref },
+      });
       if (!existing) {
         await prisma.contribution.create({
           data: {
@@ -203,7 +205,11 @@ async function main() {
       }
     }
     const withdrawalRef = `STG-${tenantInfo.code}-WDR-1`;
-    if (!(await prisma.withdrawal.findUnique({ where: { referenceId: withdrawalRef } }))) {
+    if (
+      !(await prisma.withdrawal.findFirst({
+        where: { tenantId: tenant.id, referenceId: withdrawalRef },
+      }))
+    ) {
       const admin = await prisma.user.findFirstOrThrow({ where: { tenantId: tenant.id, role: "admin" } });
       await prisma.withdrawal.create({
         data: {

@@ -323,10 +323,13 @@ describe("Insufficient withdrawal", () => {
 describe("Idempotency", () => {
   it("prevents duplicate contribution with same referenceId", async () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "ID1");
+    // Identity is tenant-scoped by design; a tenant-less row is outside it.
+    const tenantId = account.tenantId;
     const referenceId = "CON-IDEMPOTENCY-UNIQUE-001";
 
     await prisma.contribution.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         amount: 50,
@@ -340,6 +343,7 @@ describe("Idempotency", () => {
     await expect(
       prisma.contribution.create({
         data: {
+          tenantId,
           accountId: account.id,
           cycleId: cycle.id,
           amount: 50,
@@ -356,9 +360,11 @@ describe("Idempotency", () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "ID2");
     await recordContribution(account.id, cycle.id, 250, adminId);
 
+    const tenantId = account.tenantId;
     const referenceId = "WDR-IDEMPOTENCY-UNIQUE-001";
     await prisma.withdrawal.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         requestedAmount: 100,
@@ -374,6 +380,7 @@ describe("Idempotency", () => {
     await expect(
       prisma.withdrawal.create({
         data: {
+          tenantId,
           accountId: account.id,
           cycleId: cycle.id,
           requestedAmount: 100,
@@ -545,10 +552,12 @@ describe("Concurrency safety", () => {
 
   it("duplicate idempotency references are rejected", async () => {
     const { account, cycle } = await createTestCustomer(adminId, 50, "CONC2");
+    const tenantId = account.tenantId;
     const referenceId = "CON-SAME-REF";
 
     const first = prisma.contribution.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         amount: 50,
@@ -561,6 +570,7 @@ describe("Concurrency safety", () => {
 
     const second = prisma.contribution.create({
       data: {
+        tenantId,
         accountId: account.id,
         cycleId: cycle.id,
         amount: 50,

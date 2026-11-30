@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma, cleanDatabase, createTestTenant } from "./setup";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const state = vi.hoisted(() => ({
   userId: "",
@@ -197,6 +198,10 @@ async function seed() {
   state.tenantId = tenant.id;
   state.role = "admin";
   state.email = admin.email;
+  // The fixtures model a single-administrator business whose owner has
+  // authorised sole-administrator exceptions; the offline tests are about the
+  // sync path, not about who signs the payout.
+  await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
   return { tenant, admin, collector, collectorUser, account, device };
 }
 
@@ -496,10 +501,14 @@ describe("authorising a request", () => {
     });
     const first = await authoriseOfflineRequest({
       id: created.requestId,
+      note: "Administrator authorises the offline withdrawal.",
       stepUpToken: (verified.data as { stepUpToken?: string } | undefined)?.stepUpToken,
     });
     expect(first.success, first.error).toBe(true);
-    const second = await authoriseOfflineRequest({ id: created.requestId });
+    const second = await authoriseOfflineRequest({
+      id: created.requestId,
+      note: "Second authorisation attempt for the same offline request.",
+    });
     expect(second.success).toBe(false);
     expect(await prisma.withdrawal.count({ where: { tenantId: f.tenant.id } })).toBe(1);
   });

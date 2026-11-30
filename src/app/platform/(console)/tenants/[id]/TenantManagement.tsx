@@ -7,6 +7,7 @@ import PlatformReauthDialog from "@/components/PlatformReauthDialog";
 import {
   resetTenantAdminAccess,
   setTenantStatus,
+  setTenantSubscriptionExemption,
   updateTenantModules,
   updateTenantProfile,
 } from "@/lib/actions/platform.actions";
@@ -21,6 +22,11 @@ interface TenantInfo {
   momoEnabled: boolean;
   susuEnabled: boolean;
   status: string;
+  subscriptionExempt: boolean;
+  subscriptionExemptionKind: string | null;
+  subscriptionExemptionReason: string | null;
+  subscriptionExemptionGrantedAt: Date | string | null;
+  subscriptionExemptionGrantedBy: string | null;
 }
 
 export default function TenantManagement({
@@ -37,6 +43,7 @@ export default function TenantManagement({
       <ProfilePanel tenant={tenant} onDone={() => router.refresh()} />
       <ModulePanel tenant={tenant} onDone={() => router.refresh()} />
       <StatusPanel tenant={tenant} onDone={() => router.refresh()} />
+      <SubscriptionExemptionPanel tenant={tenant} onDone={() => router.refresh()} />
       <RecoveryPanel tenant={tenant} primaryAdmin={primaryAdmin} onDone={() => router.refresh()} />
     </div>
   );
@@ -281,6 +288,140 @@ function StatusPanel({ tenant, onDone }: { tenant: TenantInfo; onDone: () => voi
         )}
         {tenant.status === "ACTIVE" && !canActivate && !canSuspend && null}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Internal testing/demonstration subscription exemption
+// ---------------------------------------------------------------------------
+
+function SubscriptionExemptionPanel({
+  tenant,
+  onDone,
+}: {
+  tenant: TenantInfo;
+  onDone: () => void;
+}) {
+  const [exempt, setExempt] = useState(tenant.subscriptionExempt);
+  const [kind, setKind] = useState(tenant.subscriptionExemptionKind ?? "internal_testing");
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const unchanged = exempt === tenant.subscriptionExempt;
+
+  async function apply() {
+    setLoading(true);
+    setError("");
+    const result = await setTenantSubscriptionExemption(tenant.id, {
+      exempt,
+      kind: exempt ? kind : undefined,
+      reason,
+    });
+    setLoading(false);
+    if (result && !result.success) {
+      setError(result.error || "Update failed");
+    } else {
+      setConfirming(false);
+      setReason("");
+      onDone();
+    }
+  }
+
+  return (
+    <div className="card bg-white">
+      <h2 className="font-semibold text-slate-900 mb-1">Subscription exemption</h2>
+      <p className="text-xs text-slate-500 mb-4">
+        Waives subscription gating and package limits for the MaaCash internal
+        testing/demonstration account. It does not record a payment or change any
+        other business.
+      </p>
+      {error && <FormError message={error} />}
+      <div className="space-y-3">
+        <Toggle
+          label="Exempt this business"
+          description={
+            tenant.subscriptionExempt
+              ? "Currently exempt. Operations continue without a paid subscription."
+              : "Currently billed under the normal subscription rules."
+          }
+          checked={exempt}
+          onChange={setExempt}
+        />
+        {exempt && (
+          <div className="form-group">
+            <label className="form-label" htmlFor="exemption-kind">Exemption kind</label>
+            <select
+              id="exemption-kind"
+              value={kind}
+              onChange={(event) => setKind(event.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="internal_testing">Internal testing</option>
+              <option value="internal_demonstration">Internal demonstration</option>
+            </select>
+          </div>
+        )}
+        <div className="form-group">
+          <label className="form-label" htmlFor="exemption-reason">Reason (required)</label>
+          <textarea
+            id="exemption-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            rows={2}
+            maxLength={500}
+            placeholder="Why is this business exempt or no longer exempt?"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+      </div>
+      {tenant.subscriptionExempt && (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+          <p>
+            Granted {tenant.subscriptionExemptionGrantedAt
+              ? new Date(tenant.subscriptionExemptionGrantedAt).toLocaleDateString("en-GB")
+              : "—"}
+            {tenant.subscriptionExemptionGrantedBy
+              ? ` by operator ${tenant.subscriptionExemptionGrantedBy}`
+              : ""}.
+          </p>
+          {tenant.subscriptionExemptionReason && (
+            <p className="mt-1">Reason: {tenant.subscriptionExemptionReason}</p>
+          )}
+        </div>
+      )}
+      <button
+        onClick={() => setConfirming(true)}
+        disabled={unchanged || reason.trim().length < 5}
+        className="btn btn-primary text-sm mt-4 disabled:opacity-50"
+      >
+        {exempt ? "Grant exemption" : "Revoke exemption"}
+      </button>
+
+      <Modal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title={exempt ? "Grant subscription exemption" : "Revoke subscription exemption"}
+        footer={
+          <>
+            <button onClick={() => setConfirming(false)} className="btn btn-secondary btn-sm">
+              Cancel
+            </button>
+            <button onClick={apply} disabled={loading} className="btn btn-primary btn-sm">
+              {loading ? "Saving…" : "Confirm"}
+            </button>
+          </>
+        }
+      >
+        <p>
+          {exempt
+            ? "This business will operate without subscription gating or package limits. No payment record will be created."
+            : "Normal subscription gating and package limits will apply to this business again."}
+        </p>
+        <p className="mt-2 text-sm text-slate-600">Reason: {reason}</p>
+      </Modal>
     </div>
   );
 }

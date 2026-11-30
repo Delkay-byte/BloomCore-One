@@ -321,7 +321,7 @@ export async function POST(request: NextRequest) {
     //    success result. Ownership is checked first so a foreign key never
     //    reveals whether its payload matches.
     const existing = await db.offlineTransaction.findUnique({
-      where: { idempotencyKey },
+      where: { tenantId_idempotencyKey: { tenantId: ctx.tenantId, idempotencyKey } },
     });
     if (existing) {
       if (
@@ -418,7 +418,9 @@ export async function POST(request: NextRequest) {
               ),
             };
             await db.offlineTransaction.update({
-              where: { idempotencyKey },
+              where: {
+                tenantId_idempotencyKey: { tenantId: ctx.tenantId, idempotencyKey },
+              },
               data: { serverResult: JSON.stringify(storedResult) },
             });
           }
@@ -721,7 +723,9 @@ export async function POST(request: NextRequest) {
           // canonical payload; the unique ledger reference still guarantees one
           // posting. Anything else is rejected.
           const raced = await db.offlineTransaction.findUnique({
-            where: { idempotencyKey },
+            where: {
+              tenantId_idempotencyKey: { tenantId: ctx.tenantId, idempotencyKey },
+            },
           });
           const racedDigest = raced ? payloadDigestForStored(raced.payload) : null;
           if (
@@ -917,7 +921,7 @@ export async function POST(request: NextRequest) {
     //    Its queue row still needs the stored result so the device can clear it.
     if (reconciled) {
       await db.offlineTransaction.update({
-        where: { idempotencyKey: key },
+        where: { tenantId_idempotencyKey: { tenantId: ctx.tenantId, idempotencyKey: key } },
         data: {
           status: "synced",
           syncedAt: new Date(),

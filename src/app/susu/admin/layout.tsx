@@ -34,6 +34,7 @@ export default async function SusuAdminLayout({
       susuEnabled={ctx.susuEnabled}
       analytics={Boolean(analytics?.allowed)}
       zeliEnabled={availability.enabled}
+      privacyReview={false}
     >
       <div
         data-branch-scope={scope.kind}

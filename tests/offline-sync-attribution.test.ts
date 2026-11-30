@@ -152,8 +152,8 @@ describe("offline sync attribution", () => {
     const firstBody = await first.json();
     expect(firstBody.success).toBe(true);
 
-    const contribution = await prisma.contribution.findUniqueOrThrow({
-      where: { referenceId: `CON-${key}` },
+    const contribution = await prisma.contribution.findFirstOrThrow({
+      where: { tenantId: tenant.id, referenceId: `CON-${key}` },
     });
     expect(contribution.recordedById).toBe(admin.id);
     expect(contribution.recordedDeviceId).toBe(device.deviceId);
@@ -175,8 +175,8 @@ describe("offline sync attribution", () => {
       deviceName: "Counter tablet",
     });
 
-    const queued = await prisma.offlineTransaction.findUniqueOrThrow({
-      where: { idempotencyKey: key },
+    const queued = await prisma.offlineTransaction.findFirstOrThrow({
+      where: { tenantId: tenant.id, idempotencyKey: key },
     });
     expect(queued.status).toBe("synced");
     expect(queued.syncedAt).not.toBeNull();
@@ -214,8 +214,8 @@ describe("offline sync attribution", () => {
     expect(
       await prisma.auditLog.count({ where: { tenantId: tenant.id } })
     ).toBe(0);
-    const queued = await prisma.offlineTransaction.findUniqueOrThrow({
-      where: { idempotencyKey: key },
+    const queued = await prisma.offlineTransaction.findFirstOrThrow({
+      where: { tenantId: tenant.id, idempotencyKey: key },
     });
     expect(queued.status).not.toBe("synced");
   });

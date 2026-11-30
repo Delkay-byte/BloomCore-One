@@ -8,6 +8,7 @@
 import { randomBytes } from "crypto";
 import { createPrismaClient } from "@/lib/prisma-client";
 import { assertDisposablePostgresTarget } from "./pg-safety";
+import { openAuditRetentionWindow } from "@/lib/audit-retention";
 
 const target = assertDisposablePostgresTarget(process.env.PG_DATABASE_URL);
 
@@ -85,7 +86,13 @@ export async function cleanDatabase() {
   await prisma.associationMember.deleteMany();
   await prisma.associationZone.deleteMany();
   await prisma.association.deleteMany();
-  await prisma.auditLog.deleteMany();
+  // Audit rows are append-only on PostgreSQL, on both tables. Test teardown is
+  // the sanctioned retention window: SET LOCAL is scoped to this transaction.
+  await prisma.$transaction(async (tx) => {
+    await openAuditRetentionWindow(tx);
+    await tx.auditLog.deleteMany();
+    await tx.platformAuditLog.deleteMany();
+  });
   await prisma.passwordResetToken.deleteMany();
   await prisma.emailVerificationToken.deleteMany();
   await prisma.offlineTransaction.deleteMany();
@@ -124,7 +131,7 @@ export async function cleanDatabase() {
   await prisma.platformApprovalRequest.deleteMany();
   await prisma.securityAlert.deleteMany();
   await prisma.securityEventRecord.deleteMany();
-  await prisma.platformAuditLog.deleteMany();
+  await prisma.financialControlPolicy.deleteMany();
   await prisma.platformOidcSession.deleteMany();
   await prisma.platformOidcLink.deleteMany();
   await prisma.platformSuperAdmin.deleteMany();

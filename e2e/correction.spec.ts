@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { ADMIN_A, PASSWORD, loginAdmin } from "./helpers";
+import {
+  ADMIN_A,
+  PASSWORD,
+  approveQueuedFinancialChange,
+  loginAdmin,
+} from "./helpers";
 
 test.describe("Daily-account correction screen", () => {
   test("shows original values, requires reason and confirmation, and keeps history", async ({
@@ -31,9 +36,13 @@ test.describe("Daily-account correction screen", () => {
     await expect(reauth).toBeVisible();
     await reauth.locator("#reauth-password").fill(PASSWORD);
     await reauth.getByRole("button", { name: "Save correction" }).click();
+    // Held for an independent administrator: the correction is not posted yet.
     await expect(
-      page.getByText("Correction saved. The previous values are preserved in revision history.")
+      page.getByText("Queued for a second administrator", { exact: false })
     ).toBeVisible({ timeout: 20_000 });
+    await approveQueuedFinancialChange(page);
+    await loginAdmin(page, ADMIN_A);
+    await page.goto("/admin/history/e2e-daily-a/correct");
     await page.reload();
     await expect(page.getByText("Revision history (1)")).toBeVisible();
     await expect(page.getByText("Debts collected figure omitted", { exact: false }).first()).toBeVisible();
