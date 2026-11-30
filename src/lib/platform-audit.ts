@@ -37,6 +37,11 @@ export const PLATFORM_AUDIT_ACTIONS = {
   TENANT_ADMIN_PROVISIONED: "tenant.admin_provisioned",
   TENANT_ADMIN_RECOVERY_INITIATED: "tenant.admin_recovery_initiated",
   TENANT_ONBOARDING_UPDATED: "tenant.onboarding_updated",
+  // Subscription payments and entitlements.
+  SUBSCRIPTION_MANUAL_PAYMENT_RECORDED: "subscription.manual_payment_recorded",
+  SUBSCRIPTION_ACTIVATED: "subscription.activated",
+  SUBSCRIPTION_ENTITLEMENT_OVERRIDE_GRANTED: "subscription.entitlement_override_granted",
+  SUBSCRIPTION_PENDING_CANCELLED: "subscription.pending_payment_cancelled",
 } as const;
 
 export type PlatformAuditAction =

@@ -1,8 +1,11 @@
 import { PageHeader } from "@/components/ui/DataDisplay";
 import { getPlatformBillingOverview } from "@/lib/actions/platform-billing.actions";
 import { getProvisioningOptions, getTenantMapping } from "@/lib/actions/provisioning.actions";
+import { getManualPaymentOptions } from "@/lib/actions/platform-manual-payments.actions";
+import { manualPaymentMethodLabel } from "@/lib/billing/manual-payments";
 import { formatDateTime } from "@/lib/utils";
 import AssignPackageForm from "./AssignPackageForm";
+import RecordManualPaymentForm from "./RecordManualPaymentForm";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +18,11 @@ function day(value: string | null) {
 }
 
 export default async function PlatformBillingPage() {
-  const [overview, options, mapping] = await Promise.all([
+  const [overview, options, mapping, manual] = await Promise.all([
     getPlatformBillingOverview(),
     getProvisioningOptions(),
     getTenantMapping(),
+    getManualPaymentOptions(),
   ]);
 
   return (
@@ -147,6 +151,8 @@ export default async function PlatformBillingPage() {
         )}
       </section>
 
+      <RecordManualPaymentForm plans={manual.plans} tenants={manual.tenants} />
+
       <AssignPackageForm
         tenants={mapping.map((row) => ({ tenantId: row.tenantId, code: row.code, name: row.name }))}
         plans={options.plans}
@@ -202,9 +208,33 @@ export default async function PlatformBillingPage() {
                   <span className="ml-2 text-xs text-slate-500">
                     {row.plan} · {row.status}
                   </span>
+                  <span
+                    className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                      row.paymentSource === "manual"
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {row.paymentSource === "manual" ? "Manual / offline" : "Paystack"}
+                  </span>
                 </span>
-                <span className="text-slate-700">
-                  {money(row.amount)} · {formatDateTime(row.paidAt ?? "")}
+                <span className="text-right text-slate-700">
+                  <span className="block">{money(row.amount)}</span>
+                  {row.paymentSource === "manual" ? (
+                    <span className="block text-xs text-slate-500">
+                      {row.paymentDateUnknown
+                        ? `Payment date not recorded · recorded ${formatDateTime(row.recordedAt ?? "")}`
+                        : `Paid ${day(row.paidAt)} · recorded ${formatDateTime(row.recordedAt ?? "")}`}
+                      {" · "}
+                      {manualPaymentMethodLabel(row.method)}
+                      {" · "}
+                      {row.confirmedByEmail ?? "operator"}
+                    </span>
+                  ) : (
+                    <span className="block text-xs text-slate-500">
+                      {row.paidAt ? formatDateTime(row.paidAt) : "No provider timestamp"} · {row.reference}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}

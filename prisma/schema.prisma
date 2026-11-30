@@ -2541,6 +2541,8 @@ model BusinessTenant {
   customerImportRows           CustomerImportRow[]
   customerImportRowEvents      CustomerImportRowEvent[]
   supportRequests              SupportRequest[]
+  manualSubscriptionPayments   ManualSubscriptionPayment[]
+  subscriptionEntitlementOverrides SubscriptionEntitlementOverride[]
 
   @@index([status])
   @@index([onboardingStatus])
@@ -3114,6 +3116,7 @@ model ZeliPlan {
 
   subscriptions       ZeliSubscription[]
   foundingAllocations FoundingAllocation[]
+  manualPayments      ManualSubscriptionPayment[]
 
   @@index([addonKey])
   @@index([status])
@@ -3133,6 +3136,10 @@ model ZeliSubscription {
   providerCustomerCode     String?
   amount                   Decimal
   currency                 String    @default("GHS")
+  /// paystack = provider-confirmed online payment; manual = operator-recorded
+  /// offline payment that never passed through the payment provider. The two
+  /// are never presented as the same thing.
+  paymentSource            String    @default("paystack")
   periodStart              DateTime?
   periodEnd                DateTime?
   cancelAtPeriodEnd        Boolean   @default(false)
@@ -3170,9 +3177,11 @@ model ZeliSubscription {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
-  tenant BusinessTenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  plan   ZeliPlan           @relation(fields: [planId], references: [id])
-  events ZeliPaymentEvent[]
+  tenant        BusinessTenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan          ZeliPlan                          @relation(fields: [planId], references: [id])
+  events        ZeliPaymentEvent[]
+  manualPayment ManualSubscriptionPayment?
+  overrides     SubscriptionEntitlementOverride[]
 
   @@index([tenantId, status])
   @@index([providerReference])
@@ -3226,6 +3235,104 @@ model ZeliPaymentException {
   @@index([status, createdAt])
   @@index([tenantId, createdAt])
   @@index([reference])
+}
+
+/// An offline (manual) subscription payment recorded by an authorised platform
+/// operator. It is a real payment record, never an expiry-date edit: the
+/// subscription it activates is created in the same transaction.
+///
+/// The historical payment date and the external reference may genuinely be
+/// unavailable. Both unknowns are represented explicitly (paymentDateUnknown /
+/// referenceUnavailable) and the row keeps the actual recordedAt timestamp, so
+/// an owner-attested record can never be mistaken for a provider receipt.
+model ManualSubscriptionPayment {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  subscriptionId       String?  @unique
+  planId               String
+  billingTerm          String // monthly | annual
+  amount               Decimal
+  currency             String   @default("GHS")
+  /// manual | offline — never "paystack".
+  source               String   @default("manual")
+  /// cash | bank_transfer | mobile_money | cheque | other
+  method               String?
+  /// True when the historical payment date could not be established. When
+  /// true, paidAt stays null: the activation timestamp is never written into
+  /// the historical field.
+  paymentDateUnknown   Boolean  @default(true)
+  paidAt               DateTime?
+  /// Operator-supplied external reference, when one exists.
+  reference            String?
+  referenceUnavailable Boolean  @default(true)
+  /// Free-text evidence pointer. Never a secret or a full document dump.
+  evidence             String?
+  note                 String?
+  /// owner_attested | independently_verified
+  confirmationBasis    String
+  reason               String
+  confirmedById        String
+  confirmedByEmail     String
+  /// Actual system timestamp when the operator recorded the payment.
+  recordedAt           DateTime @default(now())
+  /// Deterministic replay guard for the form submission.
+  idempotencyKey       String   @unique
+  /// confirmed | reversed | cancelled
+  status               String   @default("confirmed")
+  reversalReason       String?
+  reversedAt           DateTime?
+  reversedByEmail      String?
+  periodStart          DateTime
+  periodEnd            DateTime
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  tenant       BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan         ZeliPlan        @relation(fields: [planId], references: [id])
+  subscription ZeliSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@index([planId])
+  @@index([recordedAt])
+}
+
+/// A time-bound, tenant-specific entitlement granted by the platform owner on
+/// top of a package. It never changes the global package definition: the
+/// package keeps its published limit, and this row is what the guard reads for
+/// one tenant during one subscription term.
+model SubscriptionEntitlementOverride {
+  id              String   @id @default(cuid())
+  tenantId        String
+  subscriptionId  String
+  /// locations | staff
+  feature         String
+  /// The published package limit at the time of the grant.
+  baseLimit       Int
+  /// The tenant-specific allowance the owner approved.
+  grantedLimit    Int
+  /// Human-readable scope, e.g. "the six existing locations".
+  scope           String?
+  reason          String
+  /// owner_authorisation
+  basis           String
+  approvedById    String
+  approvedByEmail String
+  effectiveFrom   DateTime
+  effectiveTo     DateTime
+  /// active | expired | revoked
+  status          String   @default("active")
+  revokedAt       DateTime?
+  revokedByEmail  String?
+  revokeReason    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant       BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription ZeliSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, feature])
+  @@index([tenantId, feature, status])
+  @@index([effectiveTo])
 }
 
 /// One durable record per provider reference, used as the concurrency guard

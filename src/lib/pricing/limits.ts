@@ -1,4 +1,9 @@
 import { db } from "@/lib/db";
+import {
+  activeEntitlementOverride,
+  applyOverrideLimit,
+  type EntitlementOverrideView,
+} from "@/lib/billing/entitlement-overrides";
 
 /**
  * Package limits are enforced on the server for every create path. A tenant
@@ -19,6 +24,8 @@ export interface PackageLimitResult {
   used: number;
   reason?: "limit_reached" | "subscription_suspended" | "payment_required";
   message?: string;
+  /** The tenant-specific exception applied to this check, when any. */
+  override?: EntitlementOverrideView | null;
 }
 
 export async function packageLimitFor(
@@ -29,6 +36,7 @@ export async function packageLimitFor(
   current: number;
   suspended: boolean;
   pendingPayment?: boolean;
+  override?: EntitlementOverrideView | null;
 }> {
   const awaitingPayment = await db.zeliSubscription.findFirst({
     where: { tenantId, status: { in: ["pending_payment", "pending"] } },
@@ -46,6 +54,7 @@ export async function packageLimitFor(
     where: { tenantId, status: { in: ["active", "grace_period", "suspended"] } },
     orderBy: { createdAt: "desc" },
     select: {
+      id: true,
       status: true,
       plan: { select: { locationLimit: true, staffLimit: true } },
     },
@@ -61,10 +70,21 @@ export async function packageLimitFor(
   if (!subscription?.plan) {
     return { limit: null, current, suspended };
   }
+
+  // A tenant-specific exception raises the allowance for this subscription
+  // term only. It never edits the package, and it ends with the term.
+  const planLimit =
+    kind === "locations" ? subscription.plan.locationLimit : subscription.plan.staffLimit;
+  const override =
+    subscription.status === "active"
+      ? await activeEntitlementOverride(tenantId, subscription.id, kind)
+      : null;
+
   return {
-    limit: kind === "locations" ? subscription.plan.locationLimit : subscription.plan.staffLimit,
+    limit: applyOverrideLimit(planLimit, override),
     current,
     suspended,
+    override,
   };
 }
 
@@ -72,7 +92,10 @@ export async function checkPackageLimit(
   tenantId: string,
   kind: PackageLimitKind
 ): Promise<PackageLimitResult> {
-  const { limit, current, suspended, pendingPayment } = await packageLimitFor(tenantId, kind);
+  const { limit, current, suspended, pendingPayment, override } = await packageLimitFor(
+    tenantId,
+    kind
+  );
   const noun = kind === "locations" ? "location" : "staff account";
 
   if (pendingPayment) {
@@ -96,7 +119,7 @@ export async function checkPackageLimit(
     };
   }
   if (limit === null) {
-    return { allowed: true, limit, current, used: current };
+    return { allowed: true, limit, current, used: current, override };
   }
   if (current >= limit) {
     return {
@@ -106,7 +129,8 @@ export async function checkPackageLimit(
       used: current,
       reason: "limit_reached",
       message: `Your package allows ${limit} active ${noun}${limit === 1 ? "" : "s"}. Upgrade the package to add another.`,
+      override,
     };
   }
-  return { allowed: true, limit, current, used: current };
+  return { allowed: true, limit, current, used: current, override };
 }

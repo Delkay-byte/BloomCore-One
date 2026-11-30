@@ -21,6 +21,10 @@ const ACTION_OPTIONS = [
   { value: PLATFORM_AUDIT_ACTIONS.TENANT_MODULES_CHANGED, label: "Modules changed" },
   { value: PLATFORM_AUDIT_ACTIONS.TENANT_ADMIN_PROVISIONED, label: "Admin provisioned" },
   { value: PLATFORM_AUDIT_ACTIONS.TENANT_ADMIN_RECOVERY_INITIATED, label: "Admin access reset" },
+  { value: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_MANUAL_PAYMENT_RECORDED, label: "Manual subscription payment recorded" },
+  { value: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ACTIVATED, label: "Subscription activated" },
+  { value: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ENTITLEMENT_OVERRIDE_GRANTED, label: "Subscription entitlement exception" },
+  { value: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_PENDING_CANCELLED, label: "Pending payment cancelled" },
 ];
 
 interface SearchParams {

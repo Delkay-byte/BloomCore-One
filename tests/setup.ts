@@ -147,6 +147,10 @@ export async function cleanDatabase() {
     prisma.zeliChargeAttempt.deleteMany(),
     prisma.zeliPaymentEvent.deleteMany(),
     prisma.foundingAllocation.deleteMany(),
+    // Manual payment records and tenant entitlement exceptions reference both
+    // the subscription and the package, so they are removed first.
+    prisma.manualSubscriptionPayment.deleteMany(),
+    prisma.subscriptionEntitlementOverride.deleteMany(),
     prisma.zeliSubscription.deleteMany(),
     prisma.zeliPlan.deleteMany(),
     prisma.zeliTenantAccess.deleteMany(),

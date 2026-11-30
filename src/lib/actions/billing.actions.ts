@@ -57,6 +57,12 @@ export interface BillingHistoryRow {
   createdAt: string;
   foundingApplied: boolean;
   refundStatus: string | null;
+  /** paystack | manual */
+  paymentSource: string;
+  /** A manual payment whose historical date could not be established. */
+  paymentDateUnknown: boolean;
+  /** When the operator recorded a manual payment. */
+  recordedAt: string | null;
 }
 
 export interface BillingOverview {
@@ -158,7 +164,17 @@ export async function getBillingOverview(): Promise<BillingOverview> {
       where: { tenantId: ctx.tenantId },
       orderBy: { createdAt: "desc" },
       take: 25,
-      include: { plan: true },
+      include: {
+        plan: true,
+        manualPayment: {
+          select: {
+            recordedAt: true,
+            paymentDateUnknown: true,
+            confirmationBasis: true,
+            method: true,
+          },
+        },
+      },
     }),
     db.foundingAllocation.findUnique({ where: { tenantId: ctx.tenantId }, include: { plan: true } }),
     db.location.count({ where: { tenantId: ctx.tenantId } }),
@@ -358,6 +374,9 @@ export async function getBillingOverview(): Promise<BillingOverview> {
       createdAt: row.createdAt.toISOString(),
       foundingApplied: row.foundingAllocationId != null,
       refundStatus: row.refundStatus,
+      paymentSource: row.paymentSource,
+      paymentDateUnknown: row.manualPayment?.paymentDateUnknown ?? false,
+      recordedAt: row.manualPayment?.recordedAt?.toISOString() ?? null,
     })),
   };
 }
