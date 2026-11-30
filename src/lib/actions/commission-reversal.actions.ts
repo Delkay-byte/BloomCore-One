@@ -36,6 +36,42 @@ export interface CommissionReversalResponse {
 
 const DENIED = "Commission not found.";
 
+export interface CommissionReversalCandidate {
+  id: string;
+  accountId: string;
+  accountNumber: string;
+  cycleId: string;
+  branchId: string | null;
+  amountPesewa: number;
+  basis: string;
+  createdAt: string;
+}
+
+/** Read-only tenant-scoped source list for the commission reversal screen. */
+export async function listCommissionsForReversal(): Promise<CommissionReversalCandidate[]> {
+  const ctx = await requireTenantAdminSusu();
+  const rows = await db.commission.findMany({
+    where: { tenantId: ctx.tenantId, reversalOfId: null, reversedAt: null },
+    include: {
+      account: { select: { id: true, accountId: true, branchId: true, tenantId: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  return rows
+    .filter((row) => row.account.tenantId === ctx.tenantId)
+    .map((row) => ({
+      id: row.id,
+      accountId: row.accountId,
+      accountNumber: row.account.accountId,
+      cycleId: row.cycleId,
+      branchId: row.branchId ?? row.account.branchId ?? null,
+      amountPesewa: Math.round(Number(row.amount) * 100),
+      basis: row.basis,
+      createdAt: row.createdAt.toISOString(),
+    }));
+}
+
 export async function reverseCommission(input: {
   commissionId: string;
   reason: string;
@@ -106,18 +142,13 @@ export async function reverseCommission(input: {
     requestKey: `commission-reversal:${original.id}`,
     reason,
     requesterId: ctx.userId,
-    singleAdministratorException: control.requiresApproval
-      ? control.singleAdministratorException
-        ? "allow"
-        : "deny"
-      : "allow",
+    singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
   };
 
-  const dual = control.requiresApproval
-    ? await decideDualControl(approvalContext, input.approvalId)
-    : input.approvalId
-      ? { kind: "denied" as const, error: "This reversal does not require an approval." }
-      : { kind: "proceed" as const, exceptionUsed: false };
+  // Separation of duties is intrinsic to reversing earned money. The policy
+  // may add ceilings or an owner-governed exception, but it cannot turn the
+  // independent approval off.
+  const dual = await decideDualControl(approvalContext, input.approvalId);
   if (dual.kind === "denied") return { success: false, error: dual.error };
   if (dual.kind === "pending") {
     return {
@@ -154,6 +185,19 @@ export async function reverseCommission(input: {
         });
         if (!consumed) throw new Error("APPROVAL_INVALID");
       }
+
+      // The administrator applying an independent approval is not the person
+      // who requested it. Read the maker from the consumed approval so the
+      // reversal record keeps true maker/approver attribution.
+      const independentApproval =
+        !dual.exceptionUsed && input.approvalId
+          ? await tx.financialApproval.findFirst({
+              where: { id: input.approvalId, tenantId: ctx.tenantId },
+              select: { requestedBy: true },
+            })
+          : null;
+      const requestedById = independentApproval?.requestedBy ?? ctx.userId;
+      const approvedById = dual.exceptionUsed ? null : ctx.userId;
 
       const fresh = await tx.commission.findFirst({
         where: { id: original.id, tenantId: ctx.tenantId },
@@ -192,8 +236,8 @@ export async function reverseCommission(input: {
           amountPesewa: amountMinor,
           reason,
           status: "consumed",
-          requestedById: ctx.userId,
-          approvedById: dual.exceptionUsed ? null : ctx.userId,
+          requestedById,
+          approvedById,
           approvalId: input.approvalId ?? null,
           payloadHash,
           policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
@@ -222,6 +266,8 @@ export async function reverseCommission(input: {
           payloadHash,
           approvalId: input.approvalId ?? null,
           exceptionUsed: dual.exceptionUsed,
+          makerId: requestedById,
+          approverId: approvedById,
         },
       });
 

@@ -15,10 +15,12 @@ import {
   raiseCasesForSession,
   reconcileSession,
   reviewReconciliationLine,
+  proposeReconciliationAdjustment,
   reviewReconciliationSession,
   type ReconciliationLineView,
   type ReconciliationSessionDetail,
 } from "@/lib/actions/susu-reconciliation.actions";
+import { proposalFromLine } from "@/lib/finance/reconciliation-proposal";
 
 const LINE_TONE: Record<string, string> = {
   matched: "bg-emerald-100 text-emerald-800",
@@ -52,6 +54,10 @@ export default function ReconciliationSessionPage() {
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmReview, setConfirmReview] = useState(false);
   const [confirmRaise, setConfirmRaise] = useState(false);
+  const [adjustLineId, setAdjustLineId] = useState("");
+  const [adjustReason, setAdjustReason] = useState("");
+  const [adjustEvidence, setAdjustEvidence] = useState("");
+  const [adjustBusy, setAdjustBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -88,6 +94,57 @@ export default function ReconciliationSessionPage() {
     }
     return [...latest.values()];
   }, [session]);
+
+  const proposableLines = useMemo(
+    () => latestLines.filter((line) => line.variance !== 0 && proposalFromLine(line) !== null),
+    [latestLines]
+  );
+
+  async function submitAdjustment() {
+    if (!id || adjustBusy) return;
+    const source = proposableLines.find((line) => line.id === adjustLineId);
+    const proposal = source ? proposalFromLine(source) : null;
+    if (!proposal) {
+      setError("Choose a difference with a supported source record.");
+      return;
+    }
+    if (adjustReason.trim().length < 5) {
+      setError("Record a reason of at least 5 characters.");
+      return;
+    }
+    setAdjustBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const result = await proposeReconciliationAdjustment({
+        sessionId: id,
+        adjustmentType: proposal.adjustmentType,
+        referenceType: proposal.referenceType,
+        referenceId: proposal.referenceId,
+        declaredAmount: proposal.declaredAmount,
+        correctedAmount: proposal.correctedAmount,
+        reason: adjustReason.trim(),
+        evidenceRef: adjustEvidence.trim() || null,
+      });
+      if (!result.success) {
+        setError(result.error ?? "The adjustment could not be proposed.");
+        return;
+      }
+      setSuccess(
+        result.requiresApproval
+          ? "Adjustment recorded and queued for an independent administrator."
+          : "Adjustment recorded."
+      );
+      setAdjustReason("");
+      setAdjustEvidence("");
+      setAdjustLineId("");
+      await load();
+    } catch {
+      setError("The adjustment could not be recorded. Try again.");
+    } finally {
+      setAdjustBusy(false);
+    }
+  }
 
   async function runDetection() {
     if (!session) return;
@@ -333,6 +390,89 @@ export default function ReconciliationSessionPage() {
                   </tbody>
                 </table>
               </div>
+            )}
+          </section>
+
+          <section className="card space-y-4" aria-label="Propose an adjustment">
+            <div>
+              <h2 className="font-semibold">Propose a controlled adjustment</h2>
+              <p className="mt-1 text-xs text-muted">
+                The source record, declared figure and expected figure come from the
+                reconciliation line. Only the reason and evidence are authored here.
+                An independent administrator must approve before anything is applied.
+              </p>
+            </div>
+            {proposableLines.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-muted">
+                No difference with a supported source record is available for adjustment.
+              </p>
+            ) : (
+              <>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="adjust-source">Source difference *</label>
+                    <select
+                      id="adjust-source"
+                      value={adjustLineId}
+                      onChange={(event) => setAdjustLineId(event.target.value)}
+                      disabled={adjustBusy}
+                    >
+                      <option value="">Choose a difference</option>
+                      {proposableLines.map((source) => {
+                        const proposal = proposalFromLine(source);
+                        return (
+                          <option key={source.id} value={source.id}>
+                            {source.entityType} · {source.entityId.slice(0, 10)}… ·{" "}
+                            {formatCedi(Math.abs(source.variance))} variance · {proposal?.adjustmentType}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="adjust-evidence">Evidence reference</label>
+                    <input
+                      id="adjust-evidence"
+                      value={adjustEvidence}
+                      onChange={(event) => setAdjustEvidence(event.target.value)}
+                      placeholder="Count sheet, receipt or case reference"
+                      disabled={adjustBusy}
+                    />
+                  </div>
+                </div>
+                {(() => {
+                  const source = proposableLines.find((row) => row.id === adjustLineId);
+                  const proposal = source ? proposalFromLine(source) : null;
+                  if (!proposal) return null;
+                  return (
+                    <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                      Declared {formatCedi(proposal.declaredAmount)} → expected{" "}
+                      {formatCedi(proposal.correctedAmount)}. Source{" "}
+                      {proposal.referenceType} · {proposal.referenceId.slice(0, 12)}… · policy
+                      decision evaluated on application.
+                    </p>
+                  );
+                })()}
+                <div className="form-group">
+                  <label className="form-label" htmlFor="adjust-reason">Reason for adjustment *</label>
+                  <textarea
+                    id="adjust-reason"
+                    value={adjustReason}
+                    onChange={(event) => setAdjustReason(event.target.value)}
+                    rows={2}
+                    placeholder="Explain why the recorded figure must be corrected"
+                    disabled={adjustBusy}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void submitAdjustment()}
+                  disabled={adjustBusy || !adjustLineId || adjustReason.trim().length < 5}
+                >
+                  {adjustBusy ? "Recording…" : "Propose adjustment"}
+                </button>
+              </>
             )}
           </section>
 

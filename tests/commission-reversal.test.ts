@@ -38,7 +38,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
-import { reverseCommission } from "@/lib/actions/commission-reversal.actions";
+import { listCommissionsForReversal, reverseCommission } from "@/lib/actions/commission-reversal.actions";
 import { approveFinancialApproval } from "@/lib/actions/financial-approval.actions";
 import { createControlPolicyVersion } from "@/lib/finance/control-policy";
 import { verifyPasswordAction as grantFor } from "@/lib/actions/auth.actions";
@@ -115,6 +115,63 @@ beforeEach(async () => {
 });
 
 describe("commission reversal control", () => {
+  it("requires an independent approver even with no owner policy row", async () => {
+    const seedData = await seed();
+    await prisma.financialControlPolicy.deleteMany({
+      where: {
+        tenantId: seedData.tenant.id,
+        operation: "susu.commission.reverse",
+      },
+    });
+    await setAdminSession(seedData.maker);
+    const result = await reverseCommission({
+      commissionId: seedData.commission.id,
+      reason: "Commission charged on a reversed withdrawal",
+    });
+    expect(result.success).toBe(false);
+    expect(result.requiresApproval).toBe(true);
+    expect(result.approvalId).toBeTruthy();
+    const commission = await prisma.commission.findUniqueOrThrow({
+      where: { id: seedData.commission.id },
+    });
+    expect(commission.reversedAt).toBeNull();
+  });
+
+  it("lists only un-reversed commissions in the authenticated tenant", async () => {
+    const seedData = await seed();
+    await prisma.commission.create({
+      data: {
+        tenantId: seedData.tenant.id,
+        accountId: seedData.account.id,
+        cycleId: seedData.cycle.id,
+        branchId: seedData.location.id,
+        amount: -10,
+        basis: "reversal",
+        triggeredBy: "commission_reversal",
+        recordedById: seedData.maker.id,
+        reversalOfId: seedData.commission.id,
+      },
+    });
+    const otherTenant = await createTestTenant({ name: "Other Commission", susu: true });
+    await prisma.commission.create({
+      data: {
+        tenantId: otherTenant.id,
+        accountId: seedData.account.id,
+        cycleId: seedData.cycle.id,
+        branchId: seedData.location.id,
+        amount: 99,
+        basis: "one_day_contribution",
+        triggeredBy: "first_withdrawal",
+        recordedById: seedData.maker.id,
+      },
+    });
+    await setAdminSession(seedData.maker);
+    const rows = await listCommissionsForReversal();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(seedData.commission.id);
+    expect(rows[0].branchId).toBe(seedData.location.id);
+  });
+
   it("queues the reversal for a different administrator instead of posting", async () => {
     const seedData = await seed();
     await setAdminSession(seedData.maker);
@@ -168,6 +225,10 @@ describe("commission reversal control", () => {
     });
     expect(record?.status).toBe("consumed");
     expect(record?.approvalId).toBe(pending.approvalId);
+    // Maker and approver stay distinct on the reversal record: the approver
+    // must not be recorded as the person who requested the reversal.
+    expect(record?.requestedById).toBe(seedData.maker.id);
+    expect(record?.approvedById).toBe(seedData.approver.id);
 
     const replay = await approveFinancialApproval(pending.approvalId!, stepUpToken);
     expect(replay.success).toBe(false);

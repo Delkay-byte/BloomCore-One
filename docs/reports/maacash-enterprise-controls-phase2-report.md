@@ -277,3 +277,95 @@ real disposable PostgreSQL. Operational proof is blocked because no authorised
 isolated QA application access was supplied. Business evidence remains
 `NOT YET VALIDATED`. This verdict does not upgrade the programme headline from
 0 GREEN and does not authorise deployment.
+
+## N. Phase 2 closure addendum (30 November 2026)
+
+Section H above is superseded on one point: the claim that commission reversal
+and reconciliation adjustment have no request UI is no longer true. Both now
+have a user-facing path, and two workflows completed a full maker → independent
+approver → application lifecycle inside the persistent QA tenant.
+
+### N.1 Paths added
+
+| Operation | Path | Source of truth |
+| --- | --- | --- |
+| `susu.commission.reverse` | `/susu/admin/commissions` → approvals queue | `listCommissionsForReversal` returns tenant/branch-scoped unreversed commissions; `reverseCommission` resolves the record again on the server |
+| `finance.reconciliation.adjust` | `/susu/admin/reconciliation/sessions/[id]` proposal panel → approvals queue | `proposalFromLine` derives declared/expected/source from the server-held reconciliation line |
+| `branch.transfer.approve` | `/admin/transfers` Approve action (different administrator, step-up bound to amount) | `approveBranchTransfer` re-reads the transfer and re-checks balance, status, branch and policy |
+| `finance.daily_account.correct` | `/admin/history/[id]/correct` (already existed) | non-zero QA scenario now exists: `QA-DEMO:daily-correction-scenario:qa-demo-tenant` |
+
+### N.2 Defect corrected
+
+`CommissionReversal.requestedById` recorded the applying administrator, so the
+approver appeared as the maker. `reverseCommission` now derives `requestedById`
+from the consumed approval and keeps `approvedById` as the applying
+administrator; the audit row carries `makerId` and `approverId`. Regression
+coverage: `tests/commission-reversal.test.ts`.
+
+A reported risk that `branch.transfer.approve` bound the second-signature
+request to the approver was investigated and found **not** to be a defect:
+`ApprovalContext.requesterId` in `decideDualControl` is the acting
+administrator by contract, and the initiator guard enforces separation. A new
+test (`tests/branch-transfers.test.ts`) proves the queued second signature is
+consumed once and a replay is refused.
+
+### N.3 Operational evidence now held
+
+| Operation | Result |
+| --- | --- |
+| `susu.commission.reverse` | Maker admin-a requested; approver admin-b consumed the approval at 19:09:17 with a bound step-up; compensation posted once; `CommissionReversal` `consumed`; audit `susu.commission_reversed`. |
+| `finance.reconciliation.adjust` | Maker admin-a proposed against `qa-demo-tenant-remittance-001`; approver admin-b applied at 19:21:30; adjustment status `applied`; audit `finance.approval_applied`. |
+| `branch.transfer.approve` | Path and integration test complete; the QA transfer `TRF-20261130-41AA36` is still `requested` because the independent approver's browser sign-in needs owner-entered credentials. |
+| `finance.daily_account.correct` | Non-zero scenario created and verified idempotent; the correction lifecycle has not been executed through the UI in this session. |
+| `susu.withdrawal.reverse` | A new request-to-application lifecycle was not initiated; the consumed seeded reversal is not counted as new evidence. |
+
+### N.4 Verification in this addendum
+
+| Gate | Result |
+| --- | --- |
+| `npm run typecheck` | exit 0 |
+| `npm run lint` | exit 0 — 0 errors, 220 warnings (unchanged baseline) |
+| `npx vitest run` (16 financial/workflow files) | 142 tests passed |
+| `npm run test:pg` | 20 files, 100 tests passed on disposable `maacash_test_phase2` |
+| `npm run build` | exit 0; `/susu/admin/commissions` present in the route manifest |
+| QA scenario script | created once; second run `created: false`; refuses without its confirmation value |
+| Full `npx vitest run` (all 203 files) | **not re-run** in this session; the previously recorded green baseline remains the last full-suite result |
+
+### N.5 Scorecard after this addendum
+
+No score is raised. Two capabilities gained operational evidence without
+meeting every mandatory criterion, and three workflows remain
+path-complete-but-owner-executed.
+
+| ID | Capability | Phase 2 | Current | Change in evidence |
+| --- | --- | ---: | ---: | --- |
+| A | Tenant isolation | 4 | 4 | unchanged |
+| B | Branch accountability | 4 | 4 | unchanged |
+| C | Separation of duties | 4 | 4 | four operations now have request + approval UI; thresholds still unpublished |
+| D | High-value thresholds | 2 | 2 | owner decisions outstanding (D1–D10) |
+| E | Evidence capture | 3 | 3 | unchanged |
+| F | Policy versioning | 4 | 4 | unchanged |
+| G | Audit trail integrity | 4 | 4 | maker/approver now distinct on commission reversals |
+| H | Reconciliation | 4 | 4 | real-session adjustment application recorded |
+| I | Discrepancy management | 4 | 4 | adjustment linked to a real tenant-owned remittance |
+| J | Idempotency | 4 | 4 | new replay test on transfer approval |
+| K | Concurrency-safe approvals | 4 | 4 | PG suite still green |
+| L1 | Customer disputes | 4 | 4 | unchanged |
+| L2 | Reversals | 4 | 4 | commission reversal operationally proven; withdrawal reversal still not freshly exercised |
+| M | Reporting / audit-pack | 2 | 2 | Phase 5 reserved |
+| N | Institutional readiness | 2 | 2 | no regulatory artefacts |
+| O1 | MoMo maturity | 3 | 3 | unchanged |
+| O2 | Susu maturity | 4 | 4 | unchanged |
+
+Totals remain **60/85 criteria (70.6%), 0 GREEN, 14 AMBER, 3 RED**. GREEN still
+requires 5/5 plus 100% of mandatory criteria verified, and that is not the case
+while D1–D10 are undecided.
+
+### N.6 Verdict after the addendum
+
+Phase 2 remains **CONDITIONALLY COMPLETE**. The application-level gaps named in
+the QA report are closed as code and paths, two of the five workflows now have
+full operational evidence, and one blocker was removed by an additive QA
+scenario. Full acceptance still needs: the three owner-executed UI lifecycles,
+the ten threshold decisions, and an authorised external HTTPS QA deployment.
+Phase 3 remains blocked.

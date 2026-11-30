@@ -4,6 +4,19 @@ Status: **owner decisions outstanding.** No GH₵ value has been published. This
 register is not a policy implementation and contains no invented amounts. The
 mandatory maker-checker floor applies whether or not a threshold is configured.
 
+## Canonical operation key (resolved discrepancy)
+
+The canonical, authoritative registry key for the daily-account correction is
+**`finance.daily_account.correct`**. It is the only key in
+`src/lib/finance/control-policy.ts` (`FINANCIAL_OPERATIONS`), the money-operation
+registry, the step-up purpose map, the approval dispatcher and every test.
+
+Earlier narrative in one QA report referred to `susu.daily_account.correct`.
+That string exists nowhere in the repository and is **not** a second operation
+identity. It is a naming slip only; no alias, no second row and no second
+approval path was created. Anyone reconciling the reports should read
+`susu.daily_account.correct` as `finance.daily_account.correct`.
+
 Decision choices for every row:
 
 1. **Publish threshold:** owner supplies the authorised pesewa value(s), scope,
@@ -45,6 +58,29 @@ reasoned, step-up authenticated, audited and owner-notified.
 | `branch.transfer.approve` | tenant, branch, actor | Reserved float posted and destination credited | No amount floor; initiator cannot approve; policy can add approval | No threshold configured | Publish max, step-up and approval requirement, or explicitly declare none required |
 | `branch.balance.declare` | tenant, branch, actor | Declared position replacing ledger-derived expected figure | No amount floor; policy can require independent approval | No threshold configured | Publish variance ceiling and approval requirement, or explicitly declare none required |
 | `finance.reconciliation.adjust` | tenant, branch, actor | Discrepancy written off or adjusted; ledger truth changed | No amount floor; proposal always independently approved before apply | No threshold configured | Publish max and risk category, or explicitly declare none required |
+
+## Owner decision summary — all ten in one place
+
+Every row below is unresolved. The mandatory floor applies now, whether or not
+the owner publishes a value. "No decision" is not approval.
+
+| # | Operation | Mandatory floor already enforced | The specific owner choice required |
+| --- | --- | --- | --- |
+| D1 | `susu.withdrawal` | One independent approval + step-up | Publish max amount, daily cumulative ceiling and risk category, **or** declare none required |
+| D2 | `susu.withdrawal.reverse` | Independent approval (self-approval refused) | Publish max amount and risk category, **or** declare none required |
+| D3 | `susu.contribution.reverse` | Independent approval (self-approval refused) | Publish max amount and risk category, **or** declare none required |
+| D4 | `susu.remittance.reverse` | Independent approval (self-approval refused) | Publish max amount and risk category, **or** declare none required |
+| D5 | `susu.commission.reverse` | Independent approval always required + step-up purpose binding | Publish max amount and risk category, **or** declare none required |
+| D6 | `finance.daily_account.correct` | One independent approval + step-up, revision guard | Publish max correction magnitude and risk category, **or** declare none required |
+| D7 | `branch.transfer.create` | Source float reserved once; policy may add a second signature | Publish max transfer amount and whether a second signature is required, **or** declare none required |
+| D8 | `branch.transfer.approve` | Initiator cannot approve; policy may add a second signature | Publish max, step-up requirement and approval count, **or** declare none required |
+| D9 | `branch.balance.declare` | Reason mandatory; ledger-derived expected figure stored | Publish variance ceiling and whether independent approval is required, **or** declare none required |
+| D10 | `finance.reconciliation.adjust` | Proposal always independently approved before apply | Publish max adjustment amount and risk category, **or** declare none required |
+
+Also owner-controlled and still undecided: whether any tenant may use the
+single-administrator exception (currently off by default, reasoned,
+step-up-bound, audited and owner-notified), and whether a verified production
+data audit is authorised before any `tenantId NOT NULL` migration.
 
 ## Recording an owner decision
 

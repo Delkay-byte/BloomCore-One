@@ -87,6 +87,7 @@ export const navSections: NavSection[] = [
       { href: "/susu/admin/collectors", label: "Collectors", icon: Footprints },
       { href: "/susu/admin/contributions", label: "Contributions", icon: Banknote },
       { href: "/susu/admin/withdrawals", label: "Withdrawals", icon: Landmark },
+      { href: "/susu/admin/commissions", label: "Commission Reversals", icon: Banknote },
       {
         href: "/susu/admin/withdrawal-requests",
         label: "Withdrawal Requests",

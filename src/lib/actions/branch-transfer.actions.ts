@@ -49,6 +49,12 @@ import {
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+/** Identity of the authenticated administrator for UI separation-of-duties checks. */
+export async function getTransferActorId(): Promise<string> {
+  const ctx = await requireTenantAdminMomo();
+  return ctx.userId;
+}
+
 export interface TransferActionResponse {
   success: boolean;
   error?: string;
@@ -935,6 +941,9 @@ export async function approveBranchTransfer(input: {
     policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
     requestKey: `branch-transfer-approve:${transfer.id}`,
     reason: `Approve transfer ${transfer.reference}`,
+    // `requesterId` is the administrator acting now (the approver applying the
+    // approval); the shared engine compares it with the stored maker. The
+    // initiator guard above is what prevents a maker releasing their own money.
     requesterId: ctx.userId,
     singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
   };

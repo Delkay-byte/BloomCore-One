@@ -157,7 +157,74 @@ adjustment have no UI path in this build.
 | Owner GH₵ thresholds | Outstanding — see `docs/security/FINANCIAL-THRESHOLD-DECISION-REGISTER.md` |
 | Business validation | `NOT YET VALIDATED` — synthetic data only |
 
-## 9. Acceptance effect
+## 9. Phase 2 closure addendum (30 November 2026, later session)
+
+This addendum does not replace sections 1–8; it records what was added and
+exactly what is now proven or still blocked. It does not raise any score.
+
+### 9.1 User-facing paths added since section 5
+
+| Operation | Change |
+| --- | --- |
+| `susu.commission.reverse` | New screen `/susu/admin/commissions` with a server-resolved, tenant-scoped source list (`listCommissionsForReversal`) and a reason-bound request form. The source commission id, amount, branch and cycle are read on the server; the browser submits only the commission id and reason. |
+| `finance.reconciliation.adjust` | The session workspace `/susu/admin/reconciliation/sessions/[id]` now has a proposal panel. Source record, declared figure and expected figure come from the reconciliation line (`src/lib/finance/reconciliation-proposal.ts`); the browser authors only the reason and evidence reference. |
+| `branch.transfer.approve` | `/admin/transfers` gained an Approve action, shown only for `requested` transfers whose initiator is a different administrator, and gated by the bound step-up dialog (`finance.branch_transfer.approve`, amount context). |
+| `finance.daily_account.correct` | No code gap remained; the blocker was data. Added `scripts/demo/qa-daily-correction-scenario.ts` (guarded, idempotent, additive). |
+
+### 9.2 Application-session evidence present in `maacash_qa`
+
+| Operation | Evidence |
+| --- | --- |
+| `susu.commission.reverse` | `FinancialApproval` consumed 2026-11-30 19:09:17, requested by `qa-demo-tenant-user-admin-a`, approved by `…-admin-b`, amount 1,000 pesewa, branch 1. `CommissionReversal` row `consumed` for `qa-demo-tenant-commission-021`; compensating Commission row linked by `reversalOfId`. |
+| `finance.reconciliation.adjust` | `FinancialApproval` consumed 2026-11-30 19:21:30 (maker admin-a, approver admin-b, 5,000 pesewa, branch 1). `ReconciliationAdjustment` `cmx3nm0jt000cosuaqni9uqpz` status `applied`, reference `qa-demo-tenant-remittance-001`, `appliedById` admin-b. |
+
+These two workflows therefore completed the full maker → independent approver →
+application lifecycle with audit attribution and a posted financial effect in
+the persistent QA tenant.
+
+### 9.3 Code defect found and fixed in this addendum
+
+Commission reversal recorded the *applying* administrator as
+`CommissionReversal.requestedById`, so the approver appeared as the maker and
+the maker attribution was lost. `reverseCommission` now reads `requestedBy`
+from the consumed approval and records maker and approver separately; the audit
+row carries `makerId` and `approverId`. Covered by `tests/commission-reversal.test.ts`.
+
+A second suspected defect (transfer approval bound to the acting approver) was
+investigated and **rejected**: `decideDualControl`'s `requesterId` is the acting
+administrator by contract, and the initiator guard is what enforces separation.
+A new regression test proves the policy-required second signature is consumed
+and cannot be replayed.
+
+### 9.4 Daily-account correction scenario
+
+| Item | Value |
+| --- | --- |
+| Scenario reference | `QA-DEMO:daily-correction-scenario:qa-demo-tenant` |
+| Account | `qa-demo-tenant-daily-scenario-001`, branch 1, business date 2026-11-20 |
+| Recorded figures | opening 500 cash / 1,200 float, debts 150, commission 0, expenses 40, closing 610 cash / 1,200 float (balanced at 1,810) |
+| Intended correction | commission 25 and cash recounted to 635, so expected and actual both become 1,835 (financial effect 2,500 pesewa) |
+| Idempotency | second run returns `created: false`; nothing is written |
+| Guard | refuses unless `QA_SCENARIO_CONFIRM=QA_DAILY_CORRECTION_SCENARIO`; refuses production and hosted-provider hosts |
+| Original seed batch | untouched; only one new row plus one audit row |
+
+### 9.5 Still not verified in this environment
+
+The maker/approver accounts require passwords entered by the owner. No password
+or MFA code was requested, retrieved or stored in this session, so these steps
+remain owner-executed:
+
+- `branch.transfer.approve` through the UI for the still-pending transfer
+  `TRF-20261130-41AA36` (branch 5 → branch 2, 20.00, initiated by admin-a).
+- The `finance.daily_account.correct` maker → approver lifecycle against the new
+  scenario row.
+- A freshly initiated `susu.withdrawal.reverse` request (the consumed seeded
+  reversal is not evidence of a new lifecycle).
+
+These three are path-complete and covered by integration tests, but they are
+**not** claimed as operational UI acceptance here.
+
+## 10. Acceptance effect
 
 The persistent synthetic business was seeded and is reachable through the
 running loopback application. Separate maker and approver sessions completed
