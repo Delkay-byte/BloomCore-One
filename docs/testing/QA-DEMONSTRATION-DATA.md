@@ -151,3 +151,20 @@ the generator makes them repeatable but does not itself evidence them.
 6. Is covered by `tests/qa-demo-data.test.ts`, which asserts the gates, the
    dry run, the volume contract, idempotency and tenant-scoped reset on a
    disposable database.
+
+## 9. Actual seed executed on 30 November 2026
+
+The generator was run against the isolated PostgreSQL database `maacash_qa`,
+not against local SQLite. Dry run first, then one apply, then a safe idempotent
+re-run. Seed batch `QA-DEMO:standard:qa-demo-tenant`; tenant `qa-demo-tenant`.
+
+Actual persisted counts: 5 locations, 12 users (2 administrators, 5 collectors,
+5 workers/supervisors), 100 customers, 100 Susu accounts, 540 contributions
+(520 active plus 20 seeded reversals), 60 withdrawals, 60 commissions, 20
+remittances, 60 daily accounts, 15 discrepancies, 10 disputes, 6 seeded
+approval rows and 900 audit rows. Re-running `--apply` reported `created: false`
+with unchanged counts and totals.
+
+The proposed 12 collectors, 3 administrators, 5 MoMo agents, 4 Susu products
+and stress profile are not modelled by the current generator; they were not
+fabricated. See `docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md`.

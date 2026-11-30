@@ -268,8 +268,11 @@ programme branch. **Report:**
 - Transfer reservations concurrency safe: **met on PostgreSQL**.
 - All seventeen capabilities reassessed: **met**.
 
-Operational proof is **BLOCKED**: no authorised isolated QA application was
-provided. Owner provisioning requirements are in
+Operational proof is **partial**: a dedicated loopback PostgreSQL QA database
+was provisioned and the synthetic business seeded; three operations were
+verified through real maker/approver sessions. External HTTPS deployment,
+commission reversal request UI, reconciliation adjustment proposal UI and owner
+thresholds remain blocked or outstanding. Owner provisioning requirements are in
 `docs/testing/QA-ENVIRONMENT-SETUP.md`; threshold choices are in
 `docs/security/FINANCIAL-THRESHOLD-DECISION-REGISTER.md`. CI originally did not
 run on the stacked PR because the workflow filtered `pull_request` to `main`;

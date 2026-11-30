@@ -53,10 +53,15 @@ criteria and evidence below remain the historical record and are not rewritten.
 | O2 | Susu maturity | 3 | 3 | 4 | AMBER | Four previously inert operations can be requested, approved and applied through their owning actions. |
 
 **Phase 2 totals: 0 GREEN, 14 AMBER, 3 RED — 60/85 criteria (70.6%).**
-Operational evidence is BLOCKED (no authorised isolated QA application);
-business evidence is `NOT YET VALIDATED` for every capability. No capability is
-GREEN on engineering evidence alone. Final acceptance added CI/script and
-owner-facing provisioning and threshold decision documents; no score changed.
+A later QA task provisioned a dedicated loopback PostgreSQL QA database and
+ran the guarded generator there. Real maker/approver sessions verified
+withdrawal, contribution reversal and remittance reversal. External HTTPS
+deployment, commission-reversal request UI, reconciliation-adjustment proposal
+UI and owner thresholds remain blocked or outstanding; several capabilities
+therefore still carry BLOCKED or partial operational evidence. Business evidence
+is `NOT YET VALIDATED` for every capability. No capability is GREEN on
+engineering or synthetic operational evidence alone, and no score changed.
+Evidence: `docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md`.
 
 ---
 

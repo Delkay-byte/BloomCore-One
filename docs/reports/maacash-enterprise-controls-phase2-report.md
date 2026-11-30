@@ -125,14 +125,16 @@ to new tenants.
 
 ## H. QA and demonstration business
 
-The generator `scripts/demo/generate-qa-data.ts` was tested and its tests remain
-green. It was **not run in a real isolated QA application**. Inspection found
-only a repo-local SQLite `demo-verify.db`; no QA application URL,
-`QA_DATABASE_URL` or owner-managed invitation was configured. `render.staging.yaml`
-deploys `main` and is shared staging, not a disposable QA target. The safety
-rules forbid reusing exposed credentials or connecting to production.
-Operational verification is **BLOCKED**. No seed batch was created in a real
-environment and no real session evidence is claimed.
+A later QA provisioning task established a dedicated loopback PostgreSQL QA
+database and ran the guarded generator against it. Seed batch
+`QA-DEMO:standard:qa-demo-tenant` now exists in `maacash_qa`, and the Phase 2
+build is reachable at loopback `http://localhost:3102`. Separate maker and
+independent approver accounts completed real withdrawal, contribution-reversal
+and remittance-reversal workflows. Full evidence is in
+`docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md`. External HTTPS
+deployment remains blocked, and commission reversal and reconciliation
+adjustment have no request UI, so overall operational acceptance is still not
+complete. No business evidence is claimed.
 
 Owner-facing provisioning requirements are recorded in
 `docs/testing/QA-ENVIRONMENT-SETUP.md`: isolated application and database,

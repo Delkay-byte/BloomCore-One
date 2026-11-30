@@ -118,3 +118,22 @@ For each of the ten operations, record: QA tenant id, seed batch, build commit,
 operator role, operation reference, expected result, actual result, audit row id,
 policy version ids and pass/fail. Screenshots and recordings must be reviewed
 for credentials, tokens and real personal data before external use.
+
+## 9. Actual environment established on 30 November 2026
+
+- Application: loopback `http://localhost:3102`, production build of Phase 2
+  commit `0a217fddac7b7974975fffbedfc0207aaf25f8e4`.
+- Database: new dedicated PostgreSQL database `maacash_qa` on the authorised
+  loopback cluster `127.0.0.1:55499`; UTF8; 85 migrations applied; no drift.
+- Tenant: `qa-demo-tenant`, code `QA-DEMO`, name
+  `MaaCash Demonstration Co. (synthetic)`.
+- Runtime role: `maacash_qa_app` (NOSUPERUSER, DML only, no retention role).
+- Retention role: `maacash_audit_maintenance`; reset role `maacash_qa_reset` is
+  its member and was not used for ordinary verification.
+- Migration rehearsal used the table-owner role. FD-6 remains unchanged.
+- External HTTPS deployment: blocked. The available `RENDER_API_KEY` returned
+  HTTP 401 and no authorised workspace/service ownership was established. A
+  self-signed loopback HTTPS proxy was built but the browser refused its
+  untrusted certificate; no certificate check was bypassed.
+
+Full evidence: `docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md`.
