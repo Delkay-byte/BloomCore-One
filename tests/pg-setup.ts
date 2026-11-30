@@ -30,8 +30,10 @@ export async function cleanDatabase() {
   await prisma.contributionAllocation.deleteMany();
   await prisma.remittanceDiscrepancy.deleteMany();
   await prisma.remittanceContribution.deleteMany();
+  await prisma.commissionReversal.deleteMany();
   await prisma.contribution.deleteMany();
   await prisma.withdrawal.deleteMany();
+  await prisma.branchBalanceDeclaration.deleteMany();
   await prisma.commission.deleteMany();
   await prisma.cardFee.deleteMany();
   await prisma.collectorCustomerAssignment.deleteMany();
@@ -50,6 +52,9 @@ export async function cleanDatabase() {
   await prisma.expense.deleteMany();
   await prisma.branchLiquidityLine.deleteMany();
   await prisma.branchLiquiditySnapshot.deleteMany();
+  await prisma.branchTransferEvent.deleteMany();
+  await prisma.branchTransfer.deleteMany();
+  await prisma.branchAssetBalance.deleteMany();
   await prisma.providerStatementRow.deleteMany();
   await prisma.providerStatementImport.deleteMany();
   await prisma.reconciliationExceptionEvent.deleteMany();

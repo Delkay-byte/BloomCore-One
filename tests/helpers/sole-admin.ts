@@ -19,7 +19,7 @@ export const SOLE_ADMIN_REASON =
 export async function allowSoleAdministratorException(
   tenantId: string,
   createdById: string,
-  operation: Extract<FinancialOperation, "susu.withdrawal" | "finance.daily_account.correct">
+  operation: FinancialOperation
 ): Promise<void> {
   const result = await createControlPolicyVersion({
     tenantId,

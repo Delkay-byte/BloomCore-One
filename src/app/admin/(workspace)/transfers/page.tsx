@@ -100,7 +100,7 @@ export default function AdminTransfersPage() {
         locationId: declaration.locationId,
         assetType: declaration.assetType,
         declaredBalance: Number(declaration.declaredBalance),
-        note: declaration.note.trim() || undefined,
+        reason: declaration.note.trim(),
       });
       if (!result.success) {
         setError(result.error ?? "The declaration could not be saved.");
@@ -241,9 +241,11 @@ export default function AdminTransfersPage() {
                   placeholder="0.00"
                 />
               </Field>
-              <Field label="Note (optional)">
+              <Field label="Reason (required, at least 10 characters)">
                 <input
                   type="text"
+                  required
+                  minLength={10}
                   maxLength={300}
                   value={declaration.note}
                   onChange={(e) => setDeclaration({ ...declaration, note: e.target.value })}
@@ -253,7 +255,7 @@ export default function AdminTransfersPage() {
                 <button
                   type="button"
                   onClick={handleDeclare}
-                  disabled={busy || !declaration.locationId}
+                  disabled={busy || !declaration.locationId || declaration.note.trim().length < 10}
                   className="btn btn-primary w-full"
                 >
                   Save declaration

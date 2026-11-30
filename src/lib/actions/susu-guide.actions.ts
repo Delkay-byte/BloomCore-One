@@ -104,10 +104,7 @@ export async function getSusuSetupGuide(): Promise<SetupGuide> {
       title: "Confirm the withdrawal policy",
       status: policy ? "done" : "todo",
       detail: policy
-        ? "A policy is active" +
-          (policy.highValueRequiresApproval
-            ? " and high-value withdrawals need " + policy.requiredApprovals + " approval(s)."
-            : ".")
+        ? "A policy is active. Every withdrawal needs one independent approval and step-up, whatever the legacy approval count says."
         : "No withdrawal policy is configured. The platform defaults apply until one is saved.",
       why: "The policy decides limits, evidence and whether a second administrator must approve a payout.",
       href: "/susu/admin/withdrawal-controls",

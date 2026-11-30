@@ -633,6 +633,8 @@ export interface ApprovalRow {
   requestedBy: string;
   requestedByEmail: string;
   scopeBranchId: string | null;
+  scopeBranchName: string | null;
+  policyVersionIds: string | null;
   payloadHash: string | null;
   exceptionUsed: boolean;
   createdAt: string;
@@ -666,6 +668,16 @@ export async function listFinancialApprovals(
     select: { id: true, email: true },
   });
   const emailById = new Map(requesters.map((row) => [row.id, row.email]));
+  const branchIds = [
+    ...new Set(rows.map((row) => row.scopeBranchId).filter((id): id is string => Boolean(id))),
+  ];
+  const branches = branchIds.length
+    ? await db.location.findMany({
+        where: { tenantId, id: { in: branchIds } },
+        select: { id: true, name: true },
+      })
+    : [];
+  const branchNameById = new Map(branches.map((row) => [row.id, row.name]));
 
   const correctionIds = rows
     .filter((row) => row.action === "finance.daily_account.correct")
@@ -686,6 +698,29 @@ export async function listFinancialApprovals(
       const version = revisionById.get(row.targetId);
       return version === undefined ? null : { version };
     }
+    if (
+      row.action === "susu.commission.reverse" ||
+      row.action === "branch.transfer.create" ||
+      row.action === "branch.transfer.approve" ||
+      row.action === "finance.reconciliation.adjust"
+    ) {
+      return { amountMinor: String(row.amountMinor ?? 0) };
+    }
+    if (row.action === "branch.balance.declare") {
+      let assetType = "";
+      try {
+        const snapshot: unknown = JSON.parse(row.payloadSnapshot ?? "{}");
+        if (snapshot && typeof snapshot === "object" && "assetType" in snapshot) {
+          assetType = String((snapshot as { assetType: unknown }).assetType ?? "");
+        }
+      } catch {
+        return null;
+      }
+      return {
+        assetType,
+        declaredPesewa: String(row.amountMinor ?? 0),
+      };
+    }
     return null;
   }
 
@@ -699,6 +734,8 @@ export async function listFinancialApprovals(
     requestedBy: row.requestedBy,
     requestedByEmail: emailById.get(row.requestedBy) ?? "unknown",
     scopeBranchId: row.scopeBranchId,
+    scopeBranchName: row.scopeBranchId ? branchNameById.get(row.scopeBranchId) ?? null : null,
+    policyVersionIds: row.policyVersionIds,
     payloadHash: row.payloadHash,
     exceptionUsed: row.exceptionUsed,
     createdAt: row.createdAt.toISOString(),

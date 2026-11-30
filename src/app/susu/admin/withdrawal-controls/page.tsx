@@ -12,7 +12,6 @@ import {
 import type { WithdrawalRequestView } from "@/lib/actions/withdrawal-request.actions";
 import {
   EVIDENCE_FIELDS,
-  MAX_APPROVALS,
   validateWithdrawalPolicy,
   type EvidenceField,
   type WithdrawalPolicyValues,
@@ -69,7 +68,7 @@ function toForm(policy: WithdrawalPolicyValues): PolicyForm {
         ? ""
         : String(policy.highValueThresholdPesewa),
     highValueRequiresApproval: policy.highValueRequiresApproval,
-    requiredApprovals: String(policy.requiredApprovals),
+    requiredApprovals: "1",
     separationOfDuties: policy.separationOfDuties,
     requireStepUp: policy.requireStepUp,
     requirePaymentEvidence: policy.requirePaymentEvidence,
@@ -315,24 +314,16 @@ export default function WithdrawalControlsPage() {
                 className="input mt-1 block w-full"
               />
             </label>
-            <label className="block text-xs font-medium text-slate-700">
+            <div className="block text-xs font-medium text-slate-700">
               Required approvals
-              <select
-                value={form.requiredApprovals}
-                onChange={(event) => patch("requiredApprovals", event.target.value)}
-                className="input mt-1 block w-full"
-              >
-                {Array.from({ length: MAX_APPROVALS + 1 }, (_, value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
+              <p className="input mt-1 block w-full bg-slate-50 text-slate-600">
+                1 — fixed by the financial-control floor
+              </p>
               <span className="mt-1 block text-[11px] text-slate-500">
-                0 means no separate approval step. High-value requests can still need
-                approval below.
+                A withdrawal always needs one independent approval and step-up. A
+                tenant policy can add requirements, never remove this floor.
               </span>
-            </label>
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

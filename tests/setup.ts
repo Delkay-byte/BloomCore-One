@@ -39,6 +39,7 @@ export async function cleanDatabase() {
     // be cleaned before assignments themselves.
     prisma.collectorAssignmentEvent.deleteMany(),
     prisma.collectorCustomerAssignment.deleteMany(),
+    prisma.commissionReversal.deleteMany(),
     prisma.commission.deleteMany(),
     prisma.cardFee.deleteMany(),
     prisma.collectorRemittance.deleteMany(),
@@ -82,6 +83,7 @@ export async function cleanDatabase() {
     prisma.momoTransaction.deleteMany(),
     prisma.branchTransferEvent.deleteMany(),
     prisma.branchTransfer.deleteMany(),
+    prisma.branchBalanceDeclaration.deleteMany(),
     prisma.branchAssetBalance.deleteMany(),
     prisma.branchLiquidityLine.deleteMany(),
     prisma.branchLiquiditySnapshot.deleteMany(),

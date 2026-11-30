@@ -54,6 +54,21 @@ import {
 import { lockAccountForUpdate } from "@/lib/db-lock";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { RATE_LIMITS } from "@/lib/security/config";
+import { getAdminSession } from "@/lib/auth";
+import {
+  claimStepUpGrant,
+  stepUpSessionBinding,
+  StepUpDeniedError,
+} from "@/lib/security/step-up";
+import {
+  consumeFinancialApproval,
+  decideDualControl,
+  recordSingleAdministratorException,
+  requestFinancialApproval,
+  type ApprovalContext,
+} from "@/lib/security/dual-control";
+import { operationFingerprint, toPesewaStrict } from "@/lib/finance/operation-fingerprint";
+import { resolveControlDecision, serializePolicyVersionIds } from "@/lib/finance/control-policy";
 
 interface ActionResponse {
   success: boolean;
@@ -215,6 +230,8 @@ export interface DailyClosingResponse extends ActionResponse {
 
 export interface AdjustmentResponse extends ActionResponse {
   data?: ReconciliationAdjustmentView;
+  requiresApproval?: boolean;
+  approvalId?: string;
 }
 
 const ADJUSTMENT_TYPES = new Set([
@@ -1201,6 +1218,58 @@ export async function raiseCasesForSession(
   }
 }
 
+/**
+ * Resolve an adjustment's target to a real, tenant-owned correction. A free-text
+ * reference cannot stand in for a posted record: an adjustment must name the
+ * correction that owns the ledger change, never a missing or foreign id.
+ */
+async function resolveAdjustmentReference(
+  tenantId: string,
+  referenceType: string,
+  referenceId: string
+): Promise<string | null> {
+  const row =
+    referenceType === "CollectorRemittance"
+      ? await db.collectorRemittance.findFirst({
+          where: {
+            tenantId,
+            OR: [{ id: referenceId }, { referenceId }],
+          },
+          select: { id: true },
+        })
+      : referenceType === "DailyAccount"
+        ? await db.dailyAccount.findFirst({
+            where: { tenantId, id: referenceId },
+            select: { id: true },
+          })
+        : referenceType === "Withdrawal"
+          ? await db.withdrawal.findFirst({
+              where: {
+                tenantId,
+                OR: [{ id: referenceId }, { referenceId }],
+              },
+              select: { id: true },
+            })
+          : referenceType === "Contribution"
+            ? await db.contribution.findFirst({
+                where: {
+                  tenantId,
+                  OR: [{ id: referenceId }, { referenceId }],
+                },
+                select: { id: true },
+              })
+            : referenceType === "BranchTransfer"
+              ? await db.branchTransfer.findFirst({
+                  where: {
+                    tenantId,
+                    OR: [{ id: referenceId }, { reference: referenceId }],
+                  },
+                  select: { id: true },
+                })
+              : null;
+  return row?.id ?? null;
+}
+
 /** Propose an adjustment: a reference to an authorised correction, not a post. */
 export async function proposeReconciliationAdjustment(params: {
   sessionId: string;
@@ -1223,6 +1292,17 @@ export async function proposeReconciliationAdjustment(params: {
     const referenceId = params.referenceId?.trim();
     if (!referenceType || !referenceId) {
       return { success: false, error: "Choose the correction workflow and record it" };
+    }
+    const canonicalReferenceId = await resolveAdjustmentReference(
+      actor.ctx.tenantId,
+      referenceType,
+      referenceId
+    );
+    if (!canonicalReferenceId) {
+      return {
+        success: false,
+        error: "Choose a real correction from this business. The reference was not found.",
+      };
     }
     const reason = params.reason?.trim() ?? "";
     if (reason.length < 5) {
@@ -1263,6 +1343,32 @@ export async function proposeReconciliationAdjustment(params: {
       return { success: false, error: "Enter valid amounts" };
     }
     const variance = money((corrected ?? 0) - (declared ?? 0));
+    const amountPesewa = Math.abs(toPesewaStrict(variance) ?? 0);
+    if (amountPesewa <= 0) {
+      return { success: false, error: "Record a difference before proposing an adjustment" };
+    }
+    const control = await resolveControlDecision({
+      tenantId: actor.ctx.tenantId,
+      operation: "finance.reconciliation.adjust",
+      amountPesewa,
+      branchId: session.branchId,
+      actorId: actor.ctx.userId,
+    });
+    if (control.blocked) {
+      return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+    }
+    const policyVersionIds = serializePolicyVersionIds(control.policyVersionIds);
+
+    const payloadHash = operationFingerprint("finance.reconciliation.adjust", {
+      sessionId: session.id,
+      adjustmentType: params.adjustmentType,
+      referenceType,
+      referenceId: canonicalReferenceId,
+      declared,
+      corrected,
+      variance,
+      reason,
+    });
 
     const existing = await db.reconciliationAdjustment.findFirst({
       where: {
@@ -1270,28 +1376,47 @@ export async function proposeReconciliationAdjustment(params: {
         sessionId: session.id,
         adjustmentType: params.adjustmentType,
         referenceType,
-        referenceId,
-        status: "proposed",
+        referenceId: canonicalReferenceId,
+        status: { in: ["pending_approval", "applied"] },
       },
     });
-    if (existing) return { success: true, data: toAdjustmentView(existing) };
+    if (existing) {
+      const approval = await db.financialApproval.findFirst({
+        where: {
+          tenantId: actor.ctx.tenantId,
+          action: "finance.reconciliation.adjust",
+          targetId: existing.id,
+          status: "pending",
+        },
+        select: { id: true },
+      });
+      return {
+        success: true,
+        data: toAdjustmentView(existing),
+        requiresApproval: existing.status === "pending_approval",
+        approvalId: approval?.id,
+      };
+    }
 
     const adjustment = await db.$transaction(async (tx) => {
       const created = await tx.reconciliationAdjustment.create({
         data: {
           tenantId: actor.ctx.tenantId,
           sessionId: session.id,
+          branchId: session.branchId,
           adjustmentType: params.adjustmentType,
           referenceType,
-          referenceId,
+          referenceId: canonicalReferenceId,
           declaredAmount: declared,
           correctedAmount: corrected,
           variance,
-          status: "proposed",
+          status: "pending_approval",
           reason,
           evidenceRef: params.evidenceRef?.trim() || null,
           caseId: params.caseId ?? null,
           proposedById: actor.ctx.userId,
+          payloadHash,
+          policyVersionIds,
         },
       });
       await createAuditLogTx(tx, {
@@ -1304,22 +1429,242 @@ export async function proposeReconciliationAdjustment(params: {
         details: {
           adjustmentType: params.adjustmentType,
           referenceType,
-          referenceId,
+          referenceId: canonicalReferenceId,
           variance,
           caseId: params.caseId ?? null,
+          payloadHash,
+          status: "pending_approval",
           financialMutation: false,
         },
       });
       return created;
     });
+
+    let approvalId: string | undefined;
+    try {
+      approvalId = await requestFinancialApproval({
+        tenantId: actor.ctx.tenantId,
+        action: "finance.reconciliation.adjust",
+        targetType: "reconciliationAdjustment",
+        targetId: adjustment.id,
+        scopeBranchId: session.branchId,
+        amountMinor: amountPesewa,
+        payloadHash,
+        payloadSnapshot: JSON.stringify({
+          sessionId: session.id,
+          adjustmentType: params.adjustmentType,
+          referenceType,
+          referenceId: canonicalReferenceId,
+          variance,
+        }),
+        policyVersionIds,
+        requestKey: `reconciliation-adjustment:${adjustment.id}`,
+        reason,
+        requesterId: actor.ctx.userId,
+        singleAdministratorException: "deny",
+      });
+    } catch {
+      return {
+        success: false,
+        error: "The adjustment was recorded but its approval request could not be created. Try again.",
+      };
+    }
     revalidatePath("/susu/admin/reconciliation");
-    return { success: true, data: toAdjustmentView(adjustment) };
+    return {
+      success: true,
+      data: toAdjustmentView(adjustment),
+      requiresApproval: true,
+      approvalId,
+    };
   } catch (error) {
     return fail(error);
   }
 }
 
-/** Link a proposed adjustment to the authorised correction that was posted. */
+/**
+ * Apply an approved adjustment exactly once. The source correction is never
+ * edited; this only records that the reconciled difference was authorised and
+ * links the adjustment to the correction that owns the actual ledger change.
+ */
+export async function applyReconciliationAdjustment(input: {
+  adjustmentId: string;
+  stepUpToken?: string;
+  approvalId?: string;
+}): Promise<AdjustmentResponse> {
+  const actor = await requireReconciliationAdmin();
+  try {
+    await writeLimit(actor, "finance:reconciliation_adjustment_apply");
+    const adjustment = await db.reconciliationAdjustment.findFirst({
+      where: { id: input.adjustmentId, tenantId: actor.ctx.tenantId },
+      include: { session: true },
+    });
+    if (!adjustment) return { success: false, error: "Adjustment not found" };
+    if (adjustment.status === "applied") {
+      return { success: true, data: toAdjustmentView(adjustment) };
+    }
+    if (adjustment.status !== "pending_approval") {
+      return { success: false, error: "This adjustment is not waiting for approval" };
+    }
+    if (!actorAllowsBranch(actor, adjustment.session.branchId)) {
+      return { success: false, error: "This adjustment is outside your branch scope" };
+    }
+
+    const declared = adjustment.declaredAmount == null ? 0 : Number(adjustment.declaredAmount);
+    const corrected = adjustment.correctedAmount == null ? 0 : Number(adjustment.correctedAmount);
+    const amountPesewa = Math.abs(toPesewaStrict(Number(adjustment.variance)) ?? 0);
+    if (amountPesewa <= 0) {
+      return { success: false, error: "This adjustment has no difference to apply" };
+    }
+    const payloadHash = operationFingerprint("finance.reconciliation.adjust", {
+      sessionId: adjustment.sessionId,
+      adjustmentType: adjustment.adjustmentType,
+      referenceType: adjustment.referenceType,
+      referenceId: adjustment.referenceId,
+      declared,
+      corrected,
+      variance: Number(adjustment.variance),
+      reason: adjustment.reason ?? "",
+    });
+    const approvalContext: ApprovalContext = {
+      tenantId: actor.ctx.tenantId,
+      action: "finance.reconciliation.adjust",
+      targetType: "reconciliationAdjustment",
+      targetId: adjustment.id,
+      scopeBranchId: adjustment.session.branchId,
+      amountMinor: amountPesewa,
+      payloadHash,
+      payloadSnapshot: JSON.stringify({
+        sessionId: adjustment.sessionId,
+        referenceType: adjustment.referenceType,
+        referenceId: adjustment.referenceId,
+      }),
+      policyVersionIds: adjustment.policyVersionIds,
+      requestKey: `reconciliation-adjustment:${adjustment.id}`,
+      reason: adjustment.reason ?? "Reconciliation adjustment",
+      requesterId: adjustment.proposedById,
+      singleAdministratorException: "deny",
+    };
+
+    let approvalId = input.approvalId;
+    if (!approvalId) {
+      const pending = await db.financialApproval.findFirst({
+        where: {
+          tenantId: actor.ctx.tenantId,
+          action: "finance.reconciliation.adjust",
+          targetId: adjustment.id,
+          status: "pending",
+        },
+        select: { id: true },
+      });
+      if (pending) {
+        return {
+          success: false,
+          requiresApproval: true,
+          approvalId: pending.id,
+          error: "This adjustment needs a different administrator's approval.",
+        };
+      }
+      approvalId = await requestFinancialApproval(approvalContext);
+      return {
+        success: false,
+        requiresApproval: true,
+        approvalId,
+        error: "This adjustment needs a different administrator's approval.",
+      };
+    }
+
+    const decisionContext: ApprovalContext = {
+      ...approvalContext,
+      requesterId: actor.ctx.userId,
+    };
+    const dual = await decideDualControl(decisionContext, approvalId);
+    if (dual.kind === "denied") return { success: false, error: dual.error };
+    if (dual.kind === "pending") {
+      return {
+        success: false,
+        requiresApproval: true,
+        approvalId: dual.approvalId,
+        error: "This adjustment needs a different administrator's approval.",
+      };
+    }
+
+    const adminSession = await getAdminSession();
+    const applied = await db.$transaction(async (tx) => {
+      const grant = await claimStepUpGrant(tx, {
+        token: input.stepUpToken,
+        subjectType: "user",
+        subjectId: actor.ctx.userId,
+        sessionId: stepUpSessionBinding(adminSession, actor.ctx.userId),
+        purpose: "finance.reconciliation.adjust",
+        targetType: "reconciliationAdjustment",
+        targetId: adjustment.id,
+        context: { amountMinor: String(amountPesewa) },
+      });
+      if (!grant.ok) throw new StepUpDeniedError(grant.error);
+
+      const consumed = await consumeFinancialApproval(tx, approvalId!, {
+        tenantId: actor.ctx.tenantId,
+        action: "finance.reconciliation.adjust",
+        targetId: adjustment.id,
+        actorId: actor.ctx.userId,
+        amountMinor: amountPesewa,
+        payloadHash,
+        scopeBranchId: adjustment.session.branchId,
+      });
+      if (!consumed) throw new Error("APPROVAL_INVALID");
+
+      const row = await tx.reconciliationAdjustment.update({
+        where: { id: adjustment.id },
+        data: {
+          status: "applied",
+          branchId: adjustment.session.branchId,
+          payloadHash,
+          appliedById: actor.ctx.userId,
+          appliedAt: new Date(),
+          linkedById: actor.ctx.userId,
+          linkedAt: new Date(),
+          financialReferenceType: adjustment.referenceType,
+          financialReferenceId: adjustment.referenceId,
+          approvalId,
+        },
+      });
+      await createAuditLogTx(tx, {
+        userId: actor.ctx.userId,
+        tenantId: actor.ctx.tenantId,
+        branchId: adjustment.session.branchId,
+        action: "susu.reconciliation_adjustment_applied",
+        entityType: "reconciliationAdjustment",
+        entityId: adjustment.id,
+        details: {
+          referenceType: adjustment.referenceType,
+          referenceId: adjustment.referenceId,
+          variance: Number(adjustment.variance),
+          amountMinor: amountPesewa,
+          payloadHash,
+          approvalId,
+          policyVersionIds: adjustment.policyVersionIds,
+          financialMutation: false,
+        },
+      });
+      return row;
+    });
+    if (dual.exceptionUsed) {
+      await recordSingleAdministratorException(decisionContext);
+    }
+    revalidatePath("/susu/admin/reconciliation");
+    return { success: true, data: toAdjustmentView(applied) };
+  } catch (error) {
+    if (error instanceof StepUpDeniedError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof Error && error.message === "APPROVAL_INVALID") {
+      return { success: false, error: "This approval no longer matches the adjustment" };
+    }
+    return fail(error);
+  }
+}
+
+/** Link an applied adjustment to the authorised correction that was posted. */
 export async function linkReconciliationAdjustment(params: {
   adjustmentId: string;
   referenceType: string;
@@ -1333,8 +1678,11 @@ export async function linkReconciliationAdjustment(params: {
       include: { session: true },
     });
     if (!adjustment) return { success: false, error: "Adjustment not found" };
-    if (adjustment.status !== "proposed") {
-      return { success: false, error: "Only a proposed adjustment can be linked" };
+    if (adjustment.status !== "applied") {
+      return {
+        success: false,
+        error: "Only an applied adjustment can be linked; apply it through the approvals queue first",
+      };
     }
     if (!actorAllowsBranch(actor, adjustment.session.branchId)) {
       return { success: false, error: "This adjustment is outside your branch scope" };
@@ -1342,14 +1690,21 @@ export async function linkReconciliationAdjustment(params: {
     if (!params.referenceType?.trim() || !params.referenceId?.trim()) {
       return { success: false, error: "Choose the correction that was posted." };
     }
+    if (
+      params.referenceType.trim() !== adjustment.referenceType ||
+      params.referenceId.trim() !== adjustment.referenceId
+    ) {
+      return {
+        success: false,
+        error: "The financial reference is fixed when the adjustment is applied and cannot be re-pointed",
+      };
+    }
 
     const updated = await db.$transaction(async (tx) => {
       const row = await tx.reconciliationAdjustment.update({
         where: { id: adjustment.id },
         data: {
           status: "linked",
-          referenceType: params.referenceType.trim(),
-          referenceId: params.referenceId.trim(),
           linkedById: actor.ctx.userId,
           linkedAt: new Date(),
         },

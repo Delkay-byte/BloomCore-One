@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdminMomo, requireTenantAdminSusu } from "@/lib/tenant";
+import { requireTenantAdmin, requireTenantAdminMomo } from "@/lib/tenant";
 import { createAuditLog, createAuditLogTx } from "@/lib/audit";
 import { recordSecurityEvent } from "@/lib/security/events";
 import {
@@ -13,6 +13,13 @@ import {
   reverseWithdrawal,
 } from "@/lib/actions/financial-reversal.actions";
 import { reverseRemittance } from "@/lib/actions/susu-collector.actions";
+import { reverseCommission } from "@/lib/actions/commission-reversal.actions";
+import {
+  approveBranchTransfer,
+  declareBranchBalance,
+  requestBranchTransfer,
+} from "@/lib/actions/branch-transfer.actions";
+import { applyReconciliationAdjustment } from "@/lib/actions/susu-reconciliation.actions";
 import { processWithdrawal } from "@/lib/actions/susu-withdrawal.actions";
 import { correctDailyAccountWithApproval } from "@/lib/actions/daily-account.actions";
 import { revalidatePath } from "next/cache";
@@ -27,6 +34,18 @@ import { revalidatePath } from "next/cache";
  * operation fails, the approval is returned to `pending` so it can be retried.
  */
 
+function readSnapshotField(snapshot: string | null, key: string): string | null {
+  if (!snapshot) return null;
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const value = (parsed as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ApprovalActionResponse {
   success: boolean;
   error?: string;
@@ -34,7 +53,7 @@ export interface ApprovalActionResponse {
 }
 
 export async function listFinancialApprovals(): Promise<ApprovalRow[]> {
-  const ctx = await requireTenantAdminSusu();
+  const ctx = await requireTenantAdmin();
   return listRows(ctx.tenantId);
 }
 
@@ -42,7 +61,7 @@ export async function approveFinancialApproval(
   approvalId: string,
   stepUpToken?: string
 ): Promise<ApprovalActionResponse> {
-  const ctx = await requireTenantAdminSusu();
+  const ctx = await requireTenantAdmin();
   if (typeof approvalId !== "string" || approvalId.length === 0) {
     return { success: false, error: "Approval request not found." };
   }
@@ -135,7 +154,40 @@ export async function approveFinancialApproval(
               stepUpToken,
               approvalId: approval.id,
             })
-          : null;
+          : approval.action === "susu.commission.reverse"
+            ? await reverseCommission({
+                commissionId: approval.targetId,
+                reason: approval.reason,
+                stepUpToken,
+                approvalId: approval.id,
+              })
+            : approval.action === "branch.balance.declare"
+              ? await declareBranchBalance({
+                  locationId: approval.targetId,
+                  assetType: readSnapshotField(approval.payloadSnapshot, "assetType") ?? "",
+                  declaredBalance: (approval.amountMinor ?? 0) / 100,
+                  reason: approval.reason,
+                  stepUpToken,
+                  approvalId: approval.id,
+                })
+              : approval.action === "branch.transfer.create"
+                ? await requestBranchTransfer(approval.targetId, {
+                    approvalId: approval.id,
+                    stepUpToken,
+                  })
+                : approval.action === "branch.transfer.approve"
+                  ? await approveBranchTransfer({
+                      id: approval.targetId,
+                      stepUpToken,
+                      approvalId: approval.id,
+                    })
+                  : approval.action === "finance.reconciliation.adjust"
+                    ? await applyReconciliationAdjustment({
+                        adjustmentId: approval.targetId,
+                        stepUpToken,
+                        approvalId: approval.id,
+                      })
+                    : null;
 
   if (!execution) {
     await db.financialApproval.updateMany({
@@ -192,7 +244,7 @@ export async function rejectFinancialApproval(
   approvalId: string,
   note: string
 ): Promise<ApprovalActionResponse> {
-  const ctx = await requireTenantAdminSusu();
+  const ctx = await requireTenantAdmin();
   const reason = note?.trim() ?? "";
   if (reason.length < 3 || reason.length > 300) {
     return { success: false, error: "Enter a short rejection reason." };

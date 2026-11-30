@@ -88,6 +88,7 @@ describe("financial corrections", () => {
   it("reverses a remittance once, keeps the original and excludes it from active totals", async () => {
     const tenant = await createTestTenant();
     const admin = await createTestAdmin({ tenantId: tenant.id });
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.remittance.reverse");
     await setAdminSession(admin);
 
     const worker = await prisma.user.create({

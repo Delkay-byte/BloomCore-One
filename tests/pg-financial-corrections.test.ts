@@ -254,6 +254,7 @@ describe("PostgreSQL financial corrections", () => {
     });
     expect(recorded.success).toBe(true);
     const id = (recorded.data as { id: string }).id;
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.remittance.reverse");
 
     const grantA = await issueGrant({
       subjectId: admin.id,

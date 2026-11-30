@@ -6,7 +6,21 @@
  * from the browser. The default policy preserves the existing withdrawal path.
  */
 
-export const MAX_APPROVALS = 3;
+import {
+  evaluateControlPolicy,
+  type ControlPolicyRule,
+} from "@/lib/finance/control-policy-engine";
+
+/**
+ * Phase 2 (FD-3): this module no longer owns an approval authority.
+ *
+ * It remains as a compatibility layer for the Phase 4 tenant withdrawal
+ * settings that still describe payment evidence and amount limits, but every
+ * approval answer now comes from the unified FinancialControlPolicy engine.
+ * `requiredApprovals` is a legacy field: the adapter clamps it to the one
+ * independent approval the mandatory floor demands.
+ */
+export const MAX_APPROVALS = 1;
 export const EVIDENCE_FIELDS = [
   "paymentMethod",
   "paymentReference",
@@ -35,8 +49,8 @@ export const DEFAULT_WITHDRAWAL_POLICY: WithdrawalPolicyValues = {
   maxAmountPesewa: 99_999_999,
   highValueThresholdPesewa: null,
   highValueRequiresApproval: false,
-  requiredApprovals: 0,
-  separationOfDuties: false,
+  requiredApprovals: 1,
+  separationOfDuties: true,
   requireStepUp: true,
   requirePaymentEvidence: false,
   requiredEvidenceFields: [],
@@ -77,6 +91,10 @@ export function validateWithdrawalPolicy(input: WithdrawalPolicyValues): Validat
   ) {
     return { ok: false, error: `Approvals must be between 0 and ${MAX_APPROVALS}.` };
   }
+  if (input.requiredApprovals === 0) {
+    // Accepting the legacy zero is safe only because the adapter below still
+    // applies the mandatory floor. The stored value never removes it.
+  }
   if (input.highValueRequiresApproval && threshold === null) {
     return { ok: false, error: "Set a high-value threshold before requiring approval." };
   }
@@ -113,18 +131,13 @@ export function evaluateWithdrawalPolicy(
 ): PolicyEvaluation {
   const base = {
     highValue: false,
-    requiredApprovals: 0,
-    requiresIndependentPayment: false,
-    requireStepUp: policy.requireStepUp,
+    requiredApprovals: 1,
+    requiresIndependentPayment: true,
+    requireStepUp: true,
     requirePaymentEvidence: policy.requirePaymentEvidence,
     requiredEvidenceFields: policy.requiredEvidenceFields,
     active: policy.active,
   };
-  if (!policy.active) {
-    // An inactive policy falls back to the safe legacy path rather than
-    // blocking legitimate withdrawals.
-    return { ...base, allowed: true };
-  }
   if (!Number.isFinite(amountPesewa) || amountPesewa <= 0) {
     return { ...base, allowed: false, reason: "Enter a valid withdrawal amount." };
   }
@@ -137,18 +150,52 @@ export function evaluateWithdrawalPolicy(
   const highValue =
     policy.highValueThresholdPesewa !== null &&
     amountPesewa >= policy.highValueThresholdPesewa;
-  const requiredApprovals =
-    policy.requiredApprovals > 0
-      ? policy.requiredApprovals
-      : highValue && policy.highValueRequiresApproval
-        ? 1
-        : 0;
+
+  // One rule describes the legacy row; the engine owns the decision. The
+  // legacy `requiredApprovals` is deliberately not passed through: the
+  // mandatory floor for `susu.withdrawal` always demands one independent
+  // approval and step-up, whether or not the row says zero.
+  const legacyRule: ControlPolicyRule = {
+    id: "legacy:withdrawal-policy",
+    version: 1,
+    status: policy.active ? "active" : "retired",
+    operation: "susu.withdrawal",
+    scopeType: "tenant",
+    scopeId: null,
+    effectiveFrom: new Date(0),
+    effectiveTo: null,
+    minAmountPesewa: null,
+    maxAmountPesewa: policy.maxAmountPesewa,
+    requiredApprovals: 1,
+    requireStepUp: true,
+    allowSingleAdministratorException: false,
+    riskCategory: "routine",
+    dailyCumulativeLimitPesewa: null,
+  };
+  const decision = evaluateControlPolicy([legacyRule], {
+    operation: "susu.withdrawal",
+    amountPesewa,
+    branchId: null,
+    actorId: "",
+    at: new Date(),
+    secondAdministratorAvailable: true,
+    dailySpentPesewa: null,
+  });
+  if (decision.blocked) {
+    return {
+      ...base,
+      allowed: false,
+      reason: decision.blockMessage ?? "This withdrawal is outside the configured policy.",
+    };
+  }
   return {
     ...base,
     allowed: true,
     highValue,
-    requiredApprovals,
-    requiresIndependentPayment: policy.separationOfDuties && requiredApprovals > 0,
+    requiredApprovals: decision.requiredApprovals,
+    // The mandatory floor also forces step-up; the engine cannot relax it.
+    requireStepUp: true,
+    requiresIndependentPayment: decision.requiredApprovals > 0,
   };
 }
 

@@ -230,7 +230,7 @@ describe("policy configuration", () => {
     asAdmin(adminA);
     const result = await getWithdrawalPolicy();
     expect(result.success).toBe(true);
-    expect(result.data?.requiredApprovals).toBe(0);
+    expect(result.data?.requiredApprovals).toBe(1);
   });
 
   it("saves policy with audit history", async () => {
@@ -395,36 +395,25 @@ describe("staged high-value withdrawal", () => {
     expect(result.requests?.some((r) => r.id === id)).toBe(true);
   });
 
-  it("allows two distinct concurrent approvals to complete the threshold", async () => {
+  it("completes on the unified one-approval floor even when the legacy row says two", async () => {
     await configurePolicy({ requiredApprovals: 2, separationOfDuties: false });
     asCustomer();
     const id = await createHighValueRequest();
-    const adminC = await createAdmin(`p4-c-${Math.random().toString(36).slice(2, 8)}@test.local`, "Admin C");
-    const [tokenA, tokenC] = await Promise.all([
-      grant({
-        purpose: "withdrawal.approve",
-        subjectId: adminA.id,
-        targetType: "customerWithdrawalRequest",
-        targetId: id,
-        context: { amountMinor: "20000", currency: "GHS" },
-      }),
-      grant({
-        purpose: "withdrawal.approve",
-        subjectId: adminC.id,
-        targetType: "customerWithdrawalRequest",
-        targetId: id,
-        context: { amountMinor: "20000", currency: "GHS" },
-      }),
-    ]);
-    ctxHolder.queue.push(adminCtx(adminA), adminCtx(adminC));
-    const results = await Promise.all([
-      approveWithdrawalRequest({ id, stepUpToken: tokenA }),
-      approveWithdrawalRequest({ id, stepUpToken: tokenC }),
-    ]);
-    expect(results.filter((r) => r.success)).toHaveLength(2);
-    expect(await prisma.withdrawalApproval.count({ where: { requestId: id, status: "approved" } })).toBe(2);
+    asAdmin(adminA);
+    const tokenA = await grant({
+      purpose: "withdrawal.approve",
+      subjectId: adminA.id,
+      targetType: "customerWithdrawalRequest",
+      targetId: id,
+      context: { amountMinor: "20000", currency: "GHS" },
+    });
+    ctxHolder.queue.push(adminCtx(adminA));
+    const approved = await approveWithdrawalRequest({ id, stepUpToken: tokenA });
+    expect(approved.success, approved.error).toBe(true);
+    expect(await prisma.withdrawalApproval.count({ where: { requestId: id, status: "approved" } })).toBe(1);
     const row = await prisma.customerWithdrawalRequest.findUniqueOrThrow({ where: { id } });
     expect(row.status).toBe("awaiting_payment");
+    expect(row.requiredApprovals).toBe(1);
   });
 
   it("pays once and refuses the approver and a repeat", async () => {

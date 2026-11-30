@@ -12,6 +12,15 @@ import {
   type TenantContext,
 } from "@/lib/tenant";
 import { claimStepUpGrant, stepUpSessionBinding, StepUpDeniedError } from "@/lib/security/step-up";
+import {
+  consumeFinancialApproval,
+  decideDualControl,
+  recordSingleAdministratorExceptionTx,
+  requestFinancialApproval,
+  type ApprovalContext,
+} from "@/lib/security/dual-control";
+import { resolveControlDecision, serializePolicyVersionIds } from "@/lib/finance/control-policy";
+import { operationFingerprint } from "@/lib/finance/operation-fingerprint";
 import { createAuditLogTx } from "@/lib/audit";
 import { createNotification } from "@/lib/notifications/notifications";
 import {
@@ -44,6 +53,9 @@ export interface TransferActionResponse {
   success: boolean;
   error?: string;
   data?: unknown;
+  /** Workstream A: the operation is queued for a different administrator. */
+  requiresApproval?: boolean;
+  approvalId?: string;
 }
 
 const DENIED = "You do not have access to this record.";
@@ -158,6 +170,10 @@ export async function declareBranchBalance(input: {
   assetType: string;
   declaredBalance: number;
   note?: string;
+  reason?: string;
+  evidenceRef?: string;
+  stepUpToken?: string;
+  approvalId?: string;
 }): Promise<TransferActionResponse> {
   const ctx = await requireTenantAdminMomo();
 
@@ -179,9 +195,114 @@ export async function declareBranchBalance(input: {
     return { success: false, error: "This location is not active." };
   }
 
+  const declaredPesewa = Math.round(values.declaredBalance * 100);
+  const current = await db.branchAssetBalance.findFirst({
+    where: {
+      tenantId: ctx.tenantId,
+      locationId: values.locationId,
+      assetType: values.assetType,
+    },
+    select: { declaredBalance: true },
+  });
+  const expectedPesewa = Math.round(Number(current?.declaredBalance ?? 0) * 100);
+  const variancePesewa = declaredPesewa - expectedPesewa;
+  const reason = (input.reason ?? values.note ?? "").trim();
+  if (reason.length < 10) {
+    return {
+      success: false,
+      error: "Record why the balance changed (at least 10 characters).",
+    };
+  }
+
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "branch.balance.declare",
+    amountPesewa: declaredPesewa,
+    branchId: values.locationId,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+  }
+
+  const payloadHash = operationFingerprint("branch.balance.declare", {
+    locationId: values.locationId,
+    assetType: values.assetType,
+    declaredPesewa,
+    expectedPesewa,
+    reason,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "branch.balance.declare",
+    targetType: "location",
+    targetId: values.locationId,
+    scopeBranchId: values.locationId,
+    amountMinor: declaredPesewa,
+    payloadHash,
+    payloadSnapshot: JSON.stringify({
+      locationId: values.locationId,
+      assetType: values.assetType,
+      declaredPesewa,
+      expectedPesewa,
+    }),
+    policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+    requestKey: `branch-balance:${values.locationId}:${values.assetType}`,
+    reason,
+    requesterId: ctx.userId,
+    singleAdministratorException: control.requiresApproval
+      ? control.singleAdministratorException
+        ? "allow"
+        : "deny"
+      : "allow",
+  };
+
+  const dual = control.requiresApproval
+    ? await decideDualControl(approvalContext, input.approvalId)
+    : input.approvalId
+      ? { kind: "denied" as const, error: "This declaration does not require an approval." }
+      : { kind: "proceed" as const, exceptionUsed: false };
+  if (dual.kind === "denied") return { success: false, error: dual.error };
+  if (dual.kind === "pending") {
+    return {
+      success: false,
+      requiresApproval: true,
+      approvalId: dual.approvalId,
+      error: "This balance declaration needs approval from a different administrator.",
+    };
+  }
+
+  const session = await getAdminSession();
   const now = new Date();
   try {
     await db.$transaction(async (tx) => {
+      if (control.requiresApproval || control.requiresStepUp) {
+        const grant = await claimStepUpGrant(tx, {
+          token: input.stepUpToken,
+          subjectType: "user",
+          subjectId: ctx.userId,
+          sessionId: stepUpSessionBinding(session, ctx.userId),
+          purpose: "finance.branch_balance.declare",
+          targetType: "location",
+          targetId: values.locationId,
+          context: { assetType: String(values.assetType), declaredPesewa: String(declaredPesewa) },
+        });
+        if (!grant.ok) throw new StepUpDeniedError(grant.error);
+      }
+
+      if (!dual.exceptionUsed && input.approvalId) {
+        const consumed = await consumeFinancialApproval(tx, input.approvalId, {
+          tenantId: ctx.tenantId,
+          action: "branch.balance.declare",
+          targetId: values.locationId,
+          actorId: ctx.userId,
+          amountMinor: declaredPesewa,
+          payloadHash,
+          scopeBranchId: values.locationId,
+        });
+        if (!consumed) throw new Error("APPROVAL_INVALID");
+      }
+
       const balance = await tx.branchAssetBalance.upsert({
         where: {
           tenantId_locationId_assetType: {
@@ -207,21 +328,59 @@ export async function declareBranchBalance(input: {
         },
       });
 
+      await tx.branchBalanceDeclaration.create({
+        data: {
+          tenantId: ctx.tenantId,
+          locationId: values.locationId,
+          assetType: values.assetType,
+          declaredPesewa,
+          expectedPesewa,
+          variancePesewa,
+          reason,
+          evidenceRef: input.evidenceRef?.trim() || null,
+          status: "consumed",
+          requestedById: ctx.userId,
+          approvedById: dual.exceptionUsed ? null : ctx.userId,
+          approvalId: input.approvalId ?? null,
+          payloadHash,
+          policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+          expiresAt: now,
+          decidedAt: now,
+          consumedAt: now,
+        },
+      });
+
+      if (dual.exceptionUsed) {
+        await recordSingleAdministratorExceptionTx(tx, approvalContext);
+      }
+
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: values.locationId,
         action: "branch_balance.declared",
         entityType: "branchAssetBalance",
         entityId: balance.id,
         details: {
           locationId: values.locationId,
           assetType: values.assetType,
-          declaredBalance: values.declaredBalance,
-          source: "manual_declaration",
+          declaredPesewa,
+          expectedPesewa,
+          variancePesewa,
+          reason,
+          policyVersionIds: control.policyVersionIds,
+          payloadHash,
+          approvalId: input.approvalId ?? null,
+          exceptionUsed: dual.exceptionUsed,
+          source: "approved_declaration",
         },
       });
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof StepUpDeniedError) return { success: false, error: error.message };
+    if (error instanceof Error && error.message === "APPROVAL_INVALID") {
+      return { success: false, error: "This approval is not valid for this declaration." };
+    }
     return { success: false, error: "The balance declaration could not be saved." };
   }
 
@@ -285,7 +444,19 @@ export async function createBranchTransfer(
     return { success: true, data: { transferId: existing.id, duplicate: true } };
   }
 
-  const status: BranchTransferStatus = options.asDraft ? "draft" : "requested";
+  const amountMinor = Math.round(values.amount * 100);
+  const createControl = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "branch.transfer.create",
+    amountPesewa: amountMinor,
+    branchId: values.sourceLocationId,
+    actorId: ctx.userId,
+  });
+  if (createControl.blocked) {
+    return { success: false, error: createControl.blockMessage ?? createControl.blockReason ?? "Blocked by policy." };
+  }
+  const createApprovalRequired = createControl.requiresApproval;
+  const status: BranchTransferStatus = options.asDraft || createApprovalRequired ? "draft" : "requested";
   const now = new Date();
 
   try {
@@ -367,10 +538,74 @@ export async function createBranchTransfer(
       )
     );
 
+    let approvalId: string | undefined;
+    try {
+      if (createApprovalRequired) {
+        approvalId = await requestFinancialApproval({
+          tenantId: ctx.tenantId,
+          action: "branch.transfer.create",
+          targetType: "branchTransfer",
+          targetId: created.id,
+          scopeBranchId: values.sourceLocationId,
+          amountMinor,
+          payloadHash: operationFingerprint("branch.transfer.create", {
+            transferId: created.id,
+            sourceLocationId: values.sourceLocationId,
+            destinationLocationId: values.destinationLocationId,
+            assetType: values.assetType,
+            amountMinor,
+          }),
+          policyVersionIds: serializePolicyVersionIds(createControl.policyVersionIds),
+          requestKey: `branch-transfer-create:${created.id}`,
+          reason: `Request transfer ${created.reference}`,
+          requesterId: ctx.userId,
+          singleAdministratorException: createControl.singleAdministratorException ? "allow" : "deny",
+        });
+      } else if (status === "requested") {
+        const approveControl = await resolveControlDecision({
+          tenantId: ctx.tenantId,
+          operation: "branch.transfer.approve",
+          amountPesewa: amountMinor,
+          branchId: values.sourceLocationId,
+          actorId: ctx.userId,
+        });
+        if (approveControl.requiresApproval) {
+          approvalId = await requestFinancialApproval({
+            tenantId: ctx.tenantId,
+            action: "branch.transfer.approve",
+            targetType: "branchTransfer",
+            targetId: created.id,
+            scopeBranchId: values.sourceLocationId,
+            amountMinor,
+            payloadHash: operationFingerprint("branch.transfer.approve", {
+              transferId: created.id,
+              sourceLocationId: values.sourceLocationId,
+              destinationLocationId: values.destinationLocationId,
+              assetType: values.assetType,
+              amountMinor,
+            }),
+            policyVersionIds: serializePolicyVersionIds(approveControl.policyVersionIds),
+            requestKey: `branch-transfer-approve:${created.id}`,
+            reason: `Approve transfer ${created.reference}`,
+            requesterId: ctx.userId,
+            singleAdministratorException: approveControl.singleAdministratorException ? "allow" : "deny",
+          });
+        }
+      }
+    } catch {
+      return {
+        success: false,
+        error: "The transfer was saved as a draft but its approval request could not be recorded. Try again.",
+        data: { transferId: created.id, reference: created.reference, status: created.status },
+      };
+    }
+
     revalidateTransfers();
     return {
       success: true,
       data: { transferId: created.id, reference: created.reference, status: created.status },
+      requiresApproval: createApprovalRequired,
+      approvalId,
     };
   } catch (error) {
     if (error instanceof Error && error.message === "NO_DECLARED_BALANCE") {
@@ -404,7 +639,10 @@ export async function createBranchTransfer(
   }
 }
 
-export async function requestBranchTransfer(id: string): Promise<TransferActionResponse> {
+export async function requestBranchTransfer(
+  id: string,
+  options: { approvalId?: string; stepUpToken?: string } = {}
+): Promise<TransferActionResponse> {
   const ctx = await requireTransferActor();
   const transfer = await db.branchTransfer.findFirst({
     where: { id, tenantId: ctx.tenantId },
@@ -417,10 +655,95 @@ export async function requestBranchTransfer(id: string): Promise<TransferActionR
     return { success: false, error: "Only a draft transfer can be submitted." };
   }
 
+  const amountMinor = Math.round(money(transfer.amount) * 100);
+  const createControl = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "branch.transfer.create",
+    amountPesewa: amountMinor,
+    branchId: transfer.sourceLocationId,
+    actorId: ctx.userId,
+  });
+  if (createControl.blocked) {
+    return { success: false, error: createControl.blockMessage ?? createControl.blockReason ?? "Blocked by policy." };
+  }
+  if (createControl.requiresApproval && !options.approvalId) {
+    const pending = await db.financialApproval.findFirst({
+      where: {
+        tenantId: ctx.tenantId,
+        action: "branch.transfer.create",
+        targetId: transfer.id,
+        status: "pending",
+      },
+      select: { id: true },
+    });
+    return {
+      success: false,
+      requiresApproval: true,
+      approvalId: pending?.id,
+      error: "This transfer request needs approval from a different administrator.",
+    };
+  }
+
+  const payloadHash = operationFingerprint("branch.transfer.create", {
+    transferId: transfer.id,
+    sourceLocationId: transfer.sourceLocationId,
+    destinationLocationId: transfer.destinationLocationId,
+    assetType: transfer.assetType,
+    amountMinor,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "branch.transfer.create",
+    targetType: "branchTransfer",
+    targetId: transfer.id,
+    scopeBranchId: transfer.sourceLocationId,
+    amountMinor,
+    payloadHash,
+    policyVersionIds: serializePolicyVersionIds(createControl.policyVersionIds),
+    requestKey: `branch-transfer-create:${transfer.id}`,
+    reason: `Request transfer ${transfer.reference}`,
+    requesterId: ctx.userId,
+    singleAdministratorException: createControl.singleAdministratorException ? "allow" : "deny",
+  };
+  const dual = createControl.requiresApproval
+    ? await decideDualControl(approvalContext, options.approvalId)
+    : options.approvalId
+      ? { kind: "denied" as const, error: "This request does not require an approval." }
+      : { kind: "proceed" as const, exceptionUsed: false };
+  if (dual.kind === "denied") return { success: false, error: dual.error };
+  if (dual.kind === "pending") {
+    return {
+      success: false,
+      requiresApproval: true,
+      approvalId: dual.approvalId,
+      error: "This transfer request needs approval from a different administrator.",
+    };
+  }
+
   try {
     await withSerializableRetry(() =>
       db.$transaction(
         async (tx) => {
+      if (!dual.exceptionUsed && options.approvalId) {
+        await claimTransferStepUp(
+          tx,
+          ctx,
+          options.stepUpToken,
+          "finance.branch_transfer.create",
+          transfer.id,
+          amountMinor
+        );
+        const consumed = await consumeFinancialApproval(tx, options.approvalId, {
+          tenantId: ctx.tenantId,
+          action: "branch.transfer.create",
+          targetId: transfer.id,
+          actorId: ctx.userId,
+          amountMinor,
+          payloadHash,
+          scopeBranchId: transfer.sourceLocationId,
+        });
+        if (!consumed) throw new Error("APPROVAL_INVALID");
+      }
       const position = await positionFor(
         tx,
         ctx.tenantId,
@@ -445,16 +768,30 @@ export async function requestBranchTransfer(id: string): Promise<TransferActionR
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: transfer.sourceLocationId,
         action: "branch_transfer.requested",
         entityType: "branchTransfer",
         entityId: id,
-        details: { reference: transfer.reference, amount: money(transfer.amount) },
+        details: {
+          reference: transfer.reference,
+          amount: money(transfer.amount),
+          policyVersionIds: createControl.policyVersionIds,
+          payloadHash,
+          approvalId: options.approvalId ?? null,
+          exceptionUsed: dual.exceptionUsed,
+        },
       });
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
       )
     );
   } catch (error) {
+    if (error instanceof StepUpDeniedError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof Error && error.message === "APPROVAL_INVALID") {
+      return { success: false, error: "This approval is not valid for this transfer." };
+    }
     if (error instanceof Error && error.message === "NO_DECLARED_BALANCE") {
       return { success: false, error: "Declare the sending location's balance first." };
     }
@@ -464,15 +801,51 @@ export async function requestBranchTransfer(id: string): Promise<TransferActionR
     return { success: false, error: "The transfer could not be requested." };
   }
 
+  let approvalId: string | undefined;
+  const approveControl = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "branch.transfer.approve",
+    amountPesewa: amountMinor,
+    branchId: transfer.sourceLocationId,
+    actorId: ctx.userId,
+  });
+  if (approveControl.requiresApproval) {
+    try {
+      approvalId = await requestFinancialApproval({
+        tenantId: ctx.tenantId,
+        action: "branch.transfer.approve",
+        targetType: "branchTransfer",
+        targetId: transfer.id,
+        scopeBranchId: transfer.sourceLocationId,
+        amountMinor,
+        payloadHash,
+        policyVersionIds: serializePolicyVersionIds(approveControl.policyVersionIds),
+        requestKey: `branch-transfer-approve:${transfer.id}`,
+        reason: `Approve transfer ${transfer.reference}`,
+        requesterId: transfer.initiatedById,
+        singleAdministratorException: approveControl.singleAdministratorException ? "allow" : "deny",
+      });
+    } catch {
+      return {
+        success: true,
+        approvalId: undefined,
+        error: undefined,
+      };
+    }
+  }
+
   revalidateTransfers();
-  return { success: true };
+  return { success: true, approvalId, requiresApproval: approveControl.requiresApproval };
 }
 
 async function claimTransferStepUp(
   tx: Prisma.TransactionClient,
   ctx: TenantContext,
   token: string | undefined,
-  purpose: "finance.branch_transfer.approve" | "finance.branch_transfer.resolve",
+  purpose:
+    | "finance.branch_transfer.create"
+    | "finance.branch_transfer.approve"
+    | "finance.branch_transfer.resolve",
   transferId: string,
   amountMinor: number
 ) {
@@ -485,7 +858,7 @@ async function claimTransferStepUp(
     purpose,
     targetType: "branchTransfer",
     targetId: transferId,
-    context: { amountMinor },
+    context: { amountMinor: String(amountMinor) },
   });
   if (!grant.ok) throw new StepUpDeniedError(grant.error);
 }
@@ -493,6 +866,7 @@ async function claimTransferStepUp(
 export async function approveBranchTransfer(input: {
   id: string;
   stepUpToken?: string;
+  approvalId?: string;
 }): Promise<TransferActionResponse> {
   const ctx = await requireTenantAdminMomo();
   const transfer = await db.branchTransfer.findFirst({
@@ -501,6 +875,26 @@ export async function approveBranchTransfer(input: {
   if (!transfer) return { success: false, error: DENIED };
   if (transfer.status !== "requested") {
     return { success: false, error: "Only a requested transfer can be approved." };
+  }
+  if (!input.approvalId) {
+    const queued = await db.financialApproval.findFirst({
+      where: {
+        tenantId: ctx.tenantId,
+        action: "branch.transfer.approve",
+        targetId: transfer.id,
+        status: "pending",
+      },
+      select: { id: true },
+    });
+    if (queued) {
+      return {
+        success: false,
+        requiresApproval: true,
+        approvalId: queued.id,
+        error:
+          "Approve this transfer from the approvals queue so the second signature is recorded against the policy version.",
+      };
+    }
   }
   // Separation of duties: the person who asked for the money cannot also
   // release it, even when they administer both locations.
@@ -513,9 +907,55 @@ export async function approveBranchTransfer(input: {
   }
 
   const amountMinor = Math.round(money(transfer.amount) * 100);
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "branch.transfer.approve",
+    amountPesewa: amountMinor,
+    branchId: transfer.sourceLocationId,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+  }
+  const payloadHash = operationFingerprint("branch.transfer.approve", {
+    transferId: transfer.id,
+    sourceLocationId: transfer.sourceLocationId,
+    destinationLocationId: transfer.destinationLocationId,
+    assetType: transfer.assetType,
+    amountMinor,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "branch.transfer.approve",
+    targetType: "branchTransfer",
+    targetId: transfer.id,
+    scopeBranchId: transfer.sourceLocationId,
+    amountMinor,
+    payloadHash,
+    policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+    requestKey: `branch-transfer-approve:${transfer.id}`,
+    reason: `Approve transfer ${transfer.reference}`,
+    requesterId: ctx.userId,
+    singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
+  };
+  const dual = control.requiresApproval
+    ? await decideDualControl(approvalContext, input.approvalId)
+    : input.approvalId
+      ? { kind: "denied" as const, error: "This transfer approval does not require a second approval." }
+      : { kind: "proceed" as const, exceptionUsed: false };
+  if (dual.kind === "denied") return { success: false, error: dual.error };
+  if (dual.kind === "pending") {
+    return {
+      success: false,
+      requiresApproval: true,
+      approvalId: dual.approvalId,
+      error: "This transfer needs approval from another administrator in the approvals queue.",
+    };
+  }
+
   try {
     await db.$transaction(async (tx) => {
-      if (requiresStepUpForApproval(amountMinor)) {
+      if (requiresStepUpForApproval(amountMinor) || control.requiresStepUp || control.requiresApproval) {
         await claimTransferStepUp(
           tx,
           ctx,
@@ -524,6 +964,18 @@ export async function approveBranchTransfer(input: {
           transfer.id,
           amountMinor
         );
+      }
+      if (!dual.exceptionUsed && input.approvalId) {
+        const consumed = await consumeFinancialApproval(tx, input.approvalId, {
+          tenantId: ctx.tenantId,
+          action: "branch.transfer.approve",
+          targetId: transfer.id,
+          actorId: ctx.userId,
+          amountMinor,
+          payloadHash,
+          scopeBranchId: transfer.sourceLocationId,
+        });
+        if (!consumed) throw new Error("APPROVAL_INVALID");
       }
       const updated = await tx.branchTransfer.updateMany({
         where: { id: transfer.id, tenantId: ctx.tenantId, status: "requested" },
@@ -543,6 +995,7 @@ export async function approveBranchTransfer(input: {
       await createAuditLogTx(tx, {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
+        branchId: transfer.sourceLocationId,
         action: "branch_transfer.approved",
         entityType: "branchTransfer",
         entityId: transfer.id,
@@ -550,9 +1003,17 @@ export async function approveBranchTransfer(input: {
           reference: transfer.reference,
           amount: money(transfer.amount),
           approverDifferentFromInitiator: true,
-          stepUpRequired: requiresStepUpForApproval(amountMinor),
+          stepUpRequired:
+            requiresStepUpForApproval(amountMinor) || control.requiresStepUp || control.requiresApproval,
+          policyVersionIds: control.policyVersionIds,
+          payloadHash,
+          approvalId: input.approvalId ?? null,
+          exceptionUsed: dual.exceptionUsed,
         },
       });
+      if (dual.exceptionUsed) {
+        await recordSingleAdministratorExceptionTx(tx, approvalContext);
+      }
     });
   } catch (error) {
     if (error instanceof StepUpDeniedError) {

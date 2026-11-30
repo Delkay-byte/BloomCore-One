@@ -25,6 +25,40 @@ Reassessment: **Phase 1 independent re-audit, 29 November 2026.** Phase status:
 
 ---
 
+## Phase 2 reassessment (29 November 2026)
+
+Branch: `feat/maacash-enterprise-controls-phase2`, stacked on the Phase 1
+programme branch. Full narrative and verification:
+`docs/reports/maacash-enterprise-controls-phase2-report.md`. The Phase 1
+criteria and evidence below remain the historical record and are not rewritten.
+
+| Slot | Capability | Baseline | Phase 1 | Phase 2 | Status | Phase 2 evidence / reason |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| A | Tenant isolation | 4 | 4 | 4 | AMBER | FD-8: 16 expression unique indexes on `COALESCE(tenantId, '__null_tenant__')`; proven on disposable PostgreSQL. `NOT NULL` production data audit outstanding. |
+| B | Branch accountability | 3 | 3 | 4 | AMBER | FD-5: branch attribution on commission, transfer, declaration and reversal audit rows; inventory in section 8 of `FINANCIAL-CONTROL-MATRIX.md`. |
+| C | Separation of duties | 3 | 4 | 4 | AMBER | All ten registry rows have a real owning action and queue dispatcher; independent approval for the eight non-floor operations remains owner-policy-gated. |
+| D | High-value thresholds / risk-based controls | 1 | 2 | 2 | RED | Policy screen and threshold schedule exist; every GH₵ value is still an owner decision. No synthetic policy published. |
+| E | Evidence capture | 2 | 2 | 3 | AMBER | Declaration evidence references, reconciliation source links, payload fingerprints on controlled operations. |
+| F | Policy versioning | 1 | 4 | 4 | AMBER | Draft create/edit/publish with immutable published versions; operational publishing in the real QA app not verified. |
+| G | Audit trail integrity | 3 | 3 | 4 | AMBER | Actor, branch, policy ids, fingerprint, amount, reason and outcome on the new money-path audit rows; append-only role boundary unchanged. |
+| H | Remittance / payment reconciliation | 3 | 4 | 4 | AMBER | Reconciliation adjustments now proposed, approved and applied once; no real-session proof. |
+| I | Discrepancy management | 3 | 3 | 4 | AMBER | Adjustment bound to discrepancy and source records; changed payload and stale approval refused. |
+| J | Idempotency / payment integrity | 4 | 4 | 4 | AMBER | No regression; duplicate submission and replay tests green on SQLite and PostgreSQL. |
+| K | Concurrency-safe approvals | 4 | 4 | 4 | AMBER | PG transfer-reservation and adjustment lifecycle tests green on a UTF8 loopback cluster. |
+| L1 | Customer disputes | 4 | 4 | 4 | AMBER | No Phase 2 change. |
+| L2 | Reversals | 3 | 3 | 4 | AMBER | Commission reversal is a compensating, uniquely linked, maker-checked entry. |
+| M | Reporting / audit-pack readiness | 2 | 2 | 2 | RED | Audit Pack productisation reserved for Phase 5. |
+| N | Institutional / regulatory readiness | 2 | 2 | 2 | RED | No pilot or independently verifiable institutional artefacts. |
+| O1 | MoMo maturity | 3 | 3 | 3 | AMBER | No Phase 2 change. |
+| O2 | Susu maturity | 3 | 3 | 4 | AMBER | Four previously inert operations can be requested, approved and applied through their owning actions. |
+
+**Phase 2 totals: 0 GREEN, 14 AMBER, 3 RED — 60/85 criteria (70.6%).**
+Operational evidence is BLOCKED (no authorised isolated QA application);
+business evidence is `NOT YET VALIDATED` for every capability. No capability is
+GREEN on engineering evidence alone.
+
+---
+
 ## How to read this scorecard
 
 - **Score** is the number of the capability's five criteria that pass, 0–5.

@@ -1,5 +1,10 @@
 import { FINANCIAL_OPERATIONS, type FinancialOperation } from "./control-policy";
 import type { StepUpPurpose } from "@/lib/security/step-up";
+import { FINANCIAL_OPERATION_STEP_UP_PURPOSE } from "./operation-purposes";
+
+function purpose(operation: FinancialOperation): StepUpPurpose | null {
+  return FINANCIAL_OPERATION_STEP_UP_PURPOSE[operation] as StepUpPurpose | null;
+}
 
 /**
  * Inventory of every operation that can move or rewrite money.
@@ -36,7 +41,7 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Susu withdrawal",
     module: "susu+momo",
     owner: "src/lib/actions/susu-withdrawal.actions.ts",
-    stepUpPurpose: "susu.withdrawal",
+    stepUpPurpose: purpose("susu.withdrawal"),
     approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
@@ -47,7 +52,7 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Susu withdrawal reversal",
     module: "susu",
     owner: "src/lib/actions/financial-reversal.actions.ts",
-    stepUpPurpose: "susu.withdrawal.reverse",
+    stepUpPurpose: purpose("susu.withdrawal.reverse"),
     approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
@@ -58,7 +63,7 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Susu contribution reversal",
     module: "susu",
     owner: "src/lib/actions/financial-reversal.actions.ts",
-    stepUpPurpose: "susu.contribution.reverse",
+    stepUpPurpose: purpose("susu.contribution.reverse"),
     approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
@@ -69,7 +74,7 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Collector remittance reversal",
     module: "susu",
     owner: "src/lib/actions/susu-collector.actions.ts",
-    stepUpPurpose: "susu.remittance.reverse",
+    stepUpPurpose: purpose("susu.remittance.reverse"),
     approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
@@ -79,9 +84,9 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     operation: "susu.commission.reverse",
     label: "Commission reversal",
     module: "susu",
-    owner: "src/lib/actions/financial-reversal.actions.ts",
-    stepUpPurpose: null,
-    approvalExecutable: false,
+    owner: "src/lib/actions/commission-reversal.actions.ts",
+    stepUpPurpose: purpose("susu.commission.reverse"),
+    approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
       "Commission already earned can be reversed without a second signature.",
@@ -91,7 +96,7 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Daily account correction",
     module: "susu",
     owner: "src/lib/actions/daily-account.actions.ts",
-    stepUpPurpose: "finance.daily_account.correct",
+    stepUpPurpose: purpose("finance.daily_account.correct"),
     approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
@@ -102,8 +107,8 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Branch transfer request",
     module: "susu",
     owner: "src/lib/actions/branch-transfer.actions.ts",
-    stepUpPurpose: null,
-    approvalExecutable: false,
+    stepUpPurpose: purpose("branch.transfer.create"),
+    approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
       "A branch can move float out without the receiving branch or the owner seeing it first.",
@@ -113,19 +118,30 @@ export const MONEY_OPERATIONS: Record<FinancialOperation, MoneyOperation> = {
     label: "Branch transfer approval",
     module: "susu",
     owner: "src/lib/actions/branch-transfer.actions.ts",
-    stepUpPurpose: "finance.branch_transfer.approve",
-    approvalExecutable: false,
+    stepUpPurpose: purpose("branch.transfer.approve"),
+    approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
       "A transfer is completed by the same person who requested it.",
+  },
+  "finance.reconciliation.adjust": {
+    operation: "finance.reconciliation.adjust",
+    label: "Reconciliation adjustment",
+    module: "susu",
+    owner: "src/lib/actions/susu-reconciliation.actions.ts",
+    stepUpPurpose: purpose("finance.reconciliation.adjust"),
+    approvalExecutable: true,
+    expiry: "expire_to_pending_new_request",
+    riskIfUncontrolled:
+      "A reconciliation difference can be written off and linked to a correction without independent review.",
   },
   "branch.balance.declare": {
     operation: "branch.balance.declare",
     label: "Branch balance declaration",
     module: "susu",
-    owner: "src/lib/actions/branch-liquidity.actions.ts",
-    stepUpPurpose: null,
-    approvalExecutable: false,
+    owner: "src/lib/actions/branch-transfer.actions.ts",
+    stepUpPurpose: purpose("branch.balance.declare"),
+    approvalExecutable: true,
     expiry: "expire_to_pending_new_request",
     riskIfUncontrolled:
       "A branch can declare a float position that nobody else has verified.",

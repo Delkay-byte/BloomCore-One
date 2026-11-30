@@ -1,7 +1,9 @@
 # Money-operation inventory and financial control matrix
 
-Owner: engineering. Status: Phase 1 of the enterprise control programme
-(branch `feat/maacash-enterprise-controls-phase0-phase1`).
+Owner: engineering. Status: Phase 2 of the enterprise control programme
+(branch `feat/maacash-enterprise-controls-phase2`, stacked on the Phase 1
+branch). Phase 2 adds `finance.reconciliation.adjust`; the registry therefore
+contains ten operations, the nine original money operations plus reconciliation.
 
 This document is the permanent answer to one question: **which actions can
 move or rewrite money in MaaCash, and what stops one person from doing them
@@ -34,17 +36,19 @@ consequence of posting it with no second control.
 | `susu.withdrawal.reverse` | Susu withdrawal reversal | Susu | `financial-reversal.actions.ts` | `susu.withdrawal.reverse` | yes | A payout is erased from the ledger without a second signature |
 | `susu.contribution.reverse` | Susu contribution reversal | Susu | `financial-reversal.actions.ts` | `susu.contribution.reverse` | yes | A customer deposit is removed and the day looks short |
 | `susu.remittance.reverse` | Collector remittance reversal | Susu | `susu-collector.actions.ts` | `susu.remittance.reverse` | yes | A collector handover is undone, hiding cash collected from customers |
+| `susu.commission.reverse` | Commission reversal | Susu | `commission-reversal.actions.ts` | `susu.commission.reverse` | yes | Earned commission is reversed without a second signature |
 | `finance.daily_account.correct` | Daily account correction | Susu | `daily-account.actions.ts` | `finance.daily_account.correct` | yes | The day's cash and float figures are rewritten after the close |
-| `susu.commission.reverse` | Commission reversal | Susu | `financial-reversal.actions.ts` | none yet | **no** | Earned commission can be reversed without a second signature |
-| `branch.transfer.create` | Branch transfer request | Susu | `branch-transfer.actions.ts` | none yet | **no** | Float leaves a branch with no owner or receiving-branch sight of it first |
-| `branch.transfer.approve` | Branch transfer approval | Susu | `branch-transfer.actions.ts` | `finance.branch_transfer.approve` | **no** | A transfer is completed by the person who requested it |
-| `branch.balance.declare` | Branch balance declaration | Susu | `branch-liquidity.actions.ts` | none yet | **no** | A branch declares a float position nobody else verified |
+| `branch.transfer.create` | Branch transfer request | Susu | `branch-transfer.actions.ts` | `finance.branch_transfer.create` | yes | Float is reserved or moved with no owner or receiving-branch sight of it first |
+| `branch.transfer.approve` | Branch transfer approval | Susu | `branch-transfer.actions.ts` | `finance.branch_transfer.approve` | yes | A transfer is approved by the person who requested it |
+| `branch.balance.declare` | Branch balance declaration | Susu | `branch-transfer.actions.ts` | `finance.branch_balance.declare` | yes | A branch declares a float position nobody else verified |
+| `finance.reconciliation.adjust` | Reconciliation adjustment | Susu | `susu-reconciliation.actions.ts` | `finance.reconciliation.adjust` | yes | A discrepancy is written off or adjusted without independent review |
 
-**The four `no` rows are the honest Phase 1 gap.** A control policy can put
-them under dual control, and the request is created, but the approvals screen
-cannot yet apply them: the owning action has its own lifecycle and its own
-authorisation. They are recorded as outstanding in the scorecard (C3, D3) and
-are Phase 2 work. They are not described anywhere as complete.
+All ten registry rows are executable from the approvals queue in Phase 2. The
+queue resolves the owning action, not a generic update: a balance declaration
+is applied by `declareBranchBalance`, a transfer request by
+`requestBranchTransfer`, a commission reversal by `reverseCommission`, and a
+reconciliation adjustment by `applyReconciliationAdjustment`. None of those
+actions accepts a browser-supplied branch or amount as trusted authority.
 
 ### The mandatory floor (added by the Phase 1 re-audit)
 
@@ -154,9 +158,14 @@ Expiry is enforced in three places, so no single failure opens a window:
   against a database superuser or against two administrators colluding.
 - The audit trail is append-only at the database level, but a superuser can
   drop the trigger. That limit is stated rather than hidden.
-- Tenant-scoped unique identities leave rows with `tenantId IS NULL`
-  unprotected. The application never writes such rows for money operations;
-  the tests set the tenant rather than weakening the index.
+- Tenant-scoped identities are enforced in PostgreSQL for money-bearing
+  references even when historical rows have `tenantId IS NULL`, using an
+  expression unique index over `COALESCE("tenantId", '__null_tenant__')`.
+  Null-tenant rows are therefore still one identity per reference; a
+  genuinely unowned row cannot silently collide with a tenanted row or create
+  a second copy. Rows that cannot be mapped to a tenant must be quarantined
+  and documented, never guessed into a business. A future `tenantId NOT NULL`
+  migration still needs a verified production data audit.
 - Thresholds are only as good as the policy rows an owner has published. An
   empty policy table means no amount ceiling; it does **not** remove the
   mandatory second person for withdrawals and corrections, and it does not
@@ -164,6 +173,37 @@ Expiry is enforced in three places, so no single failure opens a window:
 - The audit trail is role-guarded, not superuser-proof. The exact boundary,
   the purge routine and the required grants are in
   `docs/security/DATABASE-ROLE-MODEL.md`.
+
+## 8. Branch audit attribution inventory (Phase 2)
+
+Every operation above writes an audit row inside the same transaction as the
+money mutation or the controlled application. The table maps each operation to
+the action that owns the decision, the trusted source of the responsible
+branch, the audit action, and the database test that exercises the path.
+Browser `branchId` values are never trusted: the action resolves the branch from
+the tenant-owned account, transfer, contribution, remittance, commission or
+reconciliation session after a tenant-scoped read.
+
+| Operation | Owning action | Trusted branch source | Audit action | Branch recorded | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `susu.withdrawal` | `processWithdrawal` | account branch resolved server-side | `susu.withdrawal_processed` | yes | `tests/pg-withdrawal-concurrency.test.ts` |
+| `susu.withdrawal.reverse` | `reverseWithdrawal` | original withdrawal branch, then account | `susu.withdrawal_reversed` | yes | `tests/financial-security.test.ts` |
+| `susu.contribution.reverse` | `reverseContribution` | original contribution branch | `susu.contribution_reversed` | yes | `tests/financial-security.test.ts` |
+| `susu.remittance.reverse` | `reverseRemittance` | original remittance branch | `susu.remittance_reversed` | yes | `tests/pg-financial-corrections.test.ts` |
+| `susu.commission.reverse` | `reverseCommission` | original commission branch, then account | `susu.commission_reversed` | yes | `tests/commission-reversal.test.ts` |
+| `finance.daily_account.correct` | `correctDailyAccountWithApproval` | daily account location | `daily_account.corrected` | yes | `tests/pg-financial-corrections.test.ts` |
+| `branch.transfer.create` | `requestBranchTransfer` | stored transfer source location | `branch_transfer.requested` | yes | `tests/pg-branch-transfer-reservation.test.ts` |
+| `branch.transfer.approve` | `approveBranchTransfer` | stored transfer source location | `branch_transfer.approved` | yes | `tests/pg-branch-transfer-reservation.test.ts` |
+| `branch.balance.declare` | `declareBranchBalance` | validated location in the tenant | `branch_balance.declared` | yes | `tests/branch-transfers.test.ts` (SQLite); PostgreSQL schema in `tests/pg-branch.test.ts` |
+| `finance.reconciliation.adjust` | `applyReconciliationAdjustment` | reconciliation session branch | `susu.reconciliation_adjustment_applied` | yes | `tests/pg-reconciliation-adjustment.test.ts` |
+
+The audit row also carries the actor, tenant, operation/target, outcome and
+timestamp. The operation-specific details carry the amount in integer pesewa,
+the reason, requester and approver where an approval was used, the policy
+version ids, the payload fingerprint, and the financial reference. The
+`finance.approval_applied` row repeats the approval identity, amount, branch,
+payload hash, policy versions, requester and approver so the decision and the
+posting can be reconciled independently.
 
 ## 7. Related documents
 

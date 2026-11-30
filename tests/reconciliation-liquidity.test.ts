@@ -217,6 +217,7 @@ describe("branch liquidity snapshots", () => {
       locationId: branch.id,
       assetType: "cash",
       declaredBalance: 1000,
+      note: "Opening cash position for liquidity derivation test",
     });
     expect(declared.success, declared.error).toBe(true);
     // A dispatched transfer out of this branch must reduce the expected close.
@@ -497,6 +498,7 @@ describe("partial transfer settlement", () => {
       locationId: source.id,
       assetType: "cash",
       declaredBalance: 1000,
+      note: "Opening cash position for settlement test",
     });
     expect(declared.success, declared.error).toBe(true);
 

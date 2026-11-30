@@ -65,10 +65,10 @@ export async function approveQueuedFinancialChange(
   await waitForHydration(page, "text=Financial approvals");
   await page.getByRole("button", { name: "Review and confirm" }).first().click();
   await page.getByLabel("Your password").fill(PASSWORD);
-  await page.getByRole("button", { name: /Approve and post/ }).click();
+  await page.getByRole("button", { name: /Approve and apply once/ }).click();
 
   const emptied = page.getByText(
-    "No financial corrections are waiting for a second administrator."
+    "No financial operation is waiting for a second administrator."
   );
   await Promise.race([
     emptied.waitFor({ timeout: 20_000 }),

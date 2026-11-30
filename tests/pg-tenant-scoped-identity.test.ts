@@ -188,6 +188,64 @@ describe("tenant-scoped financial identity", () => {
     });
   });
 
+  it("refuses a repeated tenant-less contribution reference", async () => {
+    const owner = await tenantWithAccount("N1");
+    const reference = "CON-NULL-TENANT-0001";
+    await prisma.contribution.create({
+      data: { ...contributionData(owner, reference), tenantId: null },
+    });
+    await expect(
+      prisma.contribution.create({
+        data: { ...contributionData(owner, reference), tenantId: null },
+      })
+    ).rejects.toMatchObject({ code: "P2002" });
+    expect(await prisma.contribution.count({ where: { referenceId: reference } })).toBe(1);
+  });
+
+  it("refuses a direct SQL null-tenant contribution duplicate", async () => {
+    const owner = await tenantWithAccount("NSQL");
+    const reference = "CON-NULL-SQL-0001";
+    const data = contributionData(owner, reference);
+    await prisma.contribution.create({ data: { ...data, tenantId: null } });
+    await expect(prisma.$executeRaw`
+      INSERT INTO "Contribution"
+        ("id", "tenantId", "accountId", "cycleId", "amount", "collectionDate", "channel", "recordedById", "referenceId")
+      VALUES
+        (${`con-null-sql-${owner.tenant.id}`}, NULL, ${data.accountId}, ${data.cycleId}, 50, ${data.collectionDate}, 'direct_office', ${data.recordedById}, ${reference})
+    `).rejects.toThrow(/unique/i);
+    expect(await prisma.contribution.count({ where: { referenceId: reference } })).toBe(1);
+  });
+
+  it("refuses a repeated tenant-less withdrawal reference", async () => {
+    const owner = await tenantWithAccount("N2");
+    const reference = "WDR-NULL-TENANT-0001";
+    const data = {
+      tenantId: null,
+      accountId: owner.account.id,
+      cycleId: owner.cycle.id,
+      requestedAmount: 20,
+      commissionAmount: 10,
+      netAmount: 10,
+      remainingBalance: 0,
+      status: "completed",
+      authorizedById: owner.admin.id,
+      referenceId: reference,
+    };
+    await prisma.withdrawal.create({ data });
+    await expect(prisma.withdrawal.create({ data })).rejects.toMatchObject({ code: "P2002" });
+    expect(await prisma.withdrawal.count({ where: { referenceId: reference } })).toBe(1);
+  });
+
+  it("still allows a tenant-less identity and a tenanted identity to share the same value", async () => {
+    const owner = await tenantWithAccount("N3");
+    const reference = "CON-NULL-MIXED-0001";
+    await prisma.contribution.create({
+      data: { ...contributionData(owner, reference), tenantId: null },
+    });
+    await prisma.contribution.create({ data: contributionData(owner, reference) });
+    expect(await prisma.contribution.count({ where: { referenceId: reference } })).toBe(2);
+  });
+
   it("keeps each business's approvals separate even for the same request key", async () => {
     const first = await tenantWithAccount("H");
     const second = await tenantWithAccount("I");
@@ -214,5 +272,32 @@ describe("tenant-scoped financial identity", () => {
         where: { tenantId: first.tenant.id, requestKey },
       })
     ).toBe(1);
+  });
+
+  it("installs the nullable-tenant identity guards for every money reference", async () => {
+    const rows = await prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+    `;
+    const indexes = new Set(rows.map((row) => row.indexname));
+    for (const name of [
+      "Contribution_null_tenant_reference_key",
+      "Withdrawal_null_tenant_reference_key",
+      "OfflineTransaction_null_tenant_idempotency_key",
+      "BranchTransfer_null_tenant_idempotency_key",
+      "BranchTransfer_null_tenant_reference_key",
+      "BranchAssetBalance_null_tenant_position_key",
+      "MomoTransaction_null_tenant_idempotency_key",
+      "MomoTransaction_null_tenant_reference_key",
+      "CollectorRemittance_null_tenant_idempotency_key",
+      "CustomerWithdrawalRequest_null_tenant_reference_key",
+      "DailyCollectorClosing_null_tenant_day_key",
+      "OfflineActionRequest_null_tenant_idempotency_key",
+      "Shift_null_tenant_reference_key",
+      "Shift_null_tenant_day_name_key",
+      "ShiftHandover_null_tenant_reference_key",
+      "BranchLiquiditySnapshot_null_tenant_day_key",
+    ]) {
+      expect(indexes.has(name), name).toBe(true);
+    }
   });
 });

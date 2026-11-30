@@ -440,6 +440,7 @@ export async function processWithdrawal(params: {
               tenantId: ctx.tenantId,
               accountId: account.id,
               cycleId: cycleRow.id,
+              branchId: account.branchId ?? responsibleBranchId ?? null,
               amount: commissionAmount,
               basis: "one_day_contribution",
               triggeredBy: "first_withdrawal",
