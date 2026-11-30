@@ -55,7 +55,8 @@ criteria and evidence below remain the historical record and are not rewritten.
 **Phase 2 totals: 0 GREEN, 14 AMBER, 3 RED — 60/85 criteria (70.6%).**
 Operational evidence is BLOCKED (no authorised isolated QA application);
 business evidence is `NOT YET VALIDATED` for every capability. No capability is
-GREEN on engineering evidence alone.
+GREEN on engineering evidence alone. Final acceptance added CI/script and
+owner-facing provisioning and threshold decision documents; no score changed.
 
 ---
 

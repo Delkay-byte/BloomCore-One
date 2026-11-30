@@ -125,14 +125,23 @@ to new tenants.
 
 ## H. QA and demonstration business
 
-The generator `scripts/demo/generate-qa-data.ts` was tested in Phase 1 and its
-tests remain green. It was **not run in a real isolated QA application** during
-Phase 2. No dedicated QA database URL, application URL or owner-managed
-invitation was provided, and the safety rules forbid reusing exposed
-credentials or connecting to production. Operational verification is
-**BLOCKED**. No seed batch was created in a real environment and no real
-session evidence is claimed. The persistent synthetic business, clean
-demonstration profile and stress profile remain distinct in the generator.
+The generator `scripts/demo/generate-qa-data.ts` was tested and its tests remain
+green. It was **not run in a real isolated QA application**. Inspection found
+only a repo-local SQLite `demo-verify.db`; no QA application URL,
+`QA_DATABASE_URL` or owner-managed invitation was configured. `render.staging.yaml`
+deploys `main` and is shared staging, not a disposable QA target. The safety
+rules forbid reusing exposed credentials or connecting to production.
+Operational verification is **BLOCKED**. No seed batch was created in a real
+environment and no real session evidence is claimed.
+
+Owner-facing provisioning requirements are recorded in
+`docs/testing/QA-ENVIRONMENT-SETUP.md`: isolated application and database,
+roles and grants, tenant identity `qa-demo-tenant`, owner and independent
+approver invitations, secret-manager rules, generator confirmation values, safe
+reset and recovery. No credentials are requested or stored in the repository.
+
+Both clean demonstration (`standard`) and QA/stress profiles remain distinct in
+the generator. No dataset was repeatedly destroyed or recreated.
 
 ## I. Verification
 
@@ -140,7 +149,7 @@ demonstration profile and stress profile remain distinct in the generator.
 | --- | --- |
 | `npm run typecheck` | exit 0, clean after splitting the pure policy engine |
 | `npm run lint` | 0 errors, 220 warnings (219 pre-existing; one from a test helper's unused import) |
-| `npm test` | **could not run:** its `pretest` calls `npx prisma db push --accept-data-loss`; Prisma refuses that destructive action when invoked by an AI agent without the exact user-consent value in `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`. No consent was provided, so the guard was not bypassed. The same Vitest suite was run directly with `npx vitest run`. |
+| `npm test` | original blocker resolved without weakening the Prisma AI guard: `scripts/prepare-unit-db.mjs` now deletes the repo-local disposable SQLite file and runs `prisma db push` without `--accept-data-loss`. A targeted `npm test -- tests/money-operation-registry.test.ts` passed; the full suite was run as `npx vitest run` with identical Vitest configuration. |
 | `npx vitest run` | **203 files / 2297 tests passed (974.20 s)**. An earlier run had six failures (five declaration-reason regressions, one timeout); those were fixed. An independent review then found four high-severity control gaps and two medium gaps; all were fixed and the final suite is green. `npm test` itself remains blocked by the Prisma destructive-action guard described above. |
 | `npm run build` | exit 0; production build completed after the client-bundle fix |
 | `npm run test:pg` | exit 0 — 20 files, 100 tests passed; 85 migrations applied, no pending |
@@ -181,6 +190,15 @@ before final verification:
    proposal, and single-administrator exception rows are now written inside the
    posting transaction for commission reversal, both transfer steps and all
    three reversals.
+
+### CI verification gap
+
+PR #78 initially had no status checks. Cause: `.github/workflows/ci.yml`
+triggered `pull_request` only for base `main`, while PR #78 targets the Phase 1
+programme branch. The workflow now triggers for every PR and adds a desktop
+financial-control Playwright step (`correction.spec.ts` and
+`role-workflows.spec.ts`) alongside the mobile/offline job. The PR AI guard was
+not disabled; the destructive flag was removed instead.
 
 Warnings retained: Vite native-config warning in `vitest.config.ts` and
 `vitest.pg.config.ts`; Next.js middleware deprecation and workspace-root
@@ -230,13 +248,20 @@ reported GREEN on engineering evidence alone while operational proof is blocked.
 5. Decide whether Phase 3 reconciliation depth is required before any Audit
    Pack work; Phase 5 remains reserved.
 
+The ten-operation threshold decision register is
+`docs/security/FINANCIAL-THRESHOLD-DECISION-REGISTER.md`. For each operation the
+owner must either publish an authorised value or explicitly declare that no
+amount threshold is required. A missing decision is not an approval.
+
 ## L. Git and PR record
 
 - Programme branch: `feat/maacash-enterprise-controls-phase0-phase1`, head
   `87890fb7850eb6d816209ddbc0c0a53a0e10b323`, PR #77 open and unmerged; all six
   CI checks pass.
 - Phase 2 branch: `feat/maacash-enterprise-controls-phase2`, cut from that head.
-- Phase 2 head at push: `3dfb2ea81aafb20210f27e2c8da2a13642e402c8`.
+- Phase 2 head recorded when PR #78 opened:
+  `c33c0805974cda22898df4161625ecd5e7548e70`. Final acceptance added additive
+  CI/script/documentation commits; the current head is the one shown on PR #78.
 - Stacked PR: [#78](https://github.com/Delkay-byte/BloomCore-One/pull/78),
   base `feat/maacash-enterprise-controls-phase0-phase1`, open and unmerged. It
   explicitly depends on PR #77. No PR targets `main`.

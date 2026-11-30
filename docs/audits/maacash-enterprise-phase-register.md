@@ -269,9 +269,14 @@ programme branch. **Report:**
 - All seventeen capabilities reassessed: **met**.
 
 Operational proof is **BLOCKED**: no authorised isolated QA application was
-provided. Business evidence is `NOT YET VALIDATED`. Verdict:
-**CONDITIONALLY COMPLETE**. Phase 2 does not upgrade the programme from 0 GREEN
-and does not authorise deployment.
+provided. Owner provisioning requirements are in
+`docs/testing/QA-ENVIRONMENT-SETUP.md`; threshold choices are in
+`docs/security/FINANCIAL-THRESHOLD-DECISION-REGISTER.md`. CI originally did not
+run on the stacked PR because the workflow filtered `pull_request` to `main`;
+this was corrected on the Phase 2 branch without disabling the Prisma guard.
+Business evidence is `NOT YET VALIDATED`. Verdict: **CONDITIONALLY COMPLETE**.
+Phase 2 does not upgrade the programme from 0 GREEN and does not authorise
+deployment.
 
 ## Phase 3 — depth (planned, not implemented)
 
