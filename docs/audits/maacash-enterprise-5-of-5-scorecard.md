@@ -64,6 +64,39 @@ operational evidence alone, and no score changed. Evidence:
 `docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md` and
 `docs/testing/PHASE2-WORKFLOW-COMPLETION-REPORT.md`.
 
+**Final Phase 2 operational addendum (30 November 2026).** Three remaining
+lifecycles were then exercised in the same persistent `qa-demo-tenant` through
+the running application, each with a maker session and a genuinely separate
+approver session, and each was checked against the database afterwards:
+
+- `branch.transfer.approve` — `TRF-20261130-41AA36` requested by
+  `qa-admin-a` at 18:26:48 and approved by `qa-admin-b` at 21:06:28; the
+  source float shows the 20.00 reservation (150.00 declared → 130.00
+  available). The initiator's own approval attempt was refused by the server.
+- `finance.daily_account.correct` — scenario `qa-demo-tenant-daily-scenario-001`
+  corrected from closing cash 610.00 / commission 0.00 to 635.00 / 25.00 at
+  revision 1; the approval recorded `expectedRevision 0` and a 2,500-pesewa
+  effect, was consumed once by `qa-admin-b`, and the account balanced
+  (`calculatedDifference` 0.00). The figures did not move while the request was
+  pending.
+- `susu.withdrawal.reverse` — `qa-demo-tenant-withdrawal-041` reversed at
+  21:20:40 by `qa-admin-b`; one linked reversal row
+  (`REV-W-efd2bc007f33a2ca`) restores the customer account to its pre-withdrawal
+  total (contributions 100.00, signed withdrawals 0.00). A stale seeded approval
+  whose target was already reversed was refused with "Only a completed
+  withdrawal can be reversed" and left no new row.
+
+Mobile layouts (390 × 844) were exercised for the approvals queue, its
+confirmation panel, the commission-reversal request, the reconciliation
+proposal, the transfer board and detail, the daily-account correction form and
+the withdrawal-reversal dialogs: no document-level horizontal overflow, values
+visible, dialogs inside the viewport. Full detail and the remaining usability
+observations are in `docs/testing/PHASE2-FINAL-OPERATIONAL-ACCEPTANCE.md`.
+
+Scores are **unchanged**: these runs are synthetic single-tenant operational
+evidence, the ten owner thresholds are still unpublished, external HTTPS QA is
+still unauthorised and business evidence remains `NOT YET VALIDATED`.
+
 ---
 
 ## How to read this scorecard
