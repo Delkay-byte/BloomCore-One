@@ -207,6 +207,7 @@ describe("financial operation security", () => {
     const { account, cycle } = await createTestCustomer(admin.id, 10, "R2");
     await seedBalance(tenant.id, account.id, cycle.id, 100, admin.id);
     await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal.reverse");
     await setAdminSession(admin);
 
     const withdrawal = await processWithdrawal({
@@ -256,7 +257,7 @@ describe("financial operation security", () => {
     const admin = await createTestAdmin({ tenantId: tenant.id });
     const { account, cycle } = await createTestCustomer(admin.id, 10, "R3");
     await seedBalance(tenant.id, account.id, cycle.id, 100, admin.id);
-    await allowSoleAdministratorException(tenant.id, admin.id, "susu.withdrawal");
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.contribution.reverse");
     await setAdminSession(admin);
 
     const original = await prisma.contribution.findFirstOrThrow({

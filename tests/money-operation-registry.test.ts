@@ -21,6 +21,7 @@ import {
   pendingApprovalOperations,
 } from "@/lib/finance/money-operations";
 import { STEP_UP_PURPOSES } from "@/lib/security/step-up";
+import { FINANCIAL_OPERATION_STEP_UP_PURPOSE } from "@/lib/finance/operation-purposes";
 import { FINANCIAL_APPROVAL_TTL_MS } from "@/lib/security/dual-control";
 
 const ROOT = process.cwd();
@@ -59,6 +60,14 @@ describe("money operation inventory", () => {
     }
   });
 
+  it("keeps the browser-safe purpose map equal to the registry", () => {
+    for (const entry of listMoneyOperations()) {
+      expect(FINANCIAL_OPERATION_STEP_UP_PURPOSE[entry.operation], entry.operation).toBe(
+        entry.stepUpPurpose
+      );
+    }
+  });
+
   it("claims executable approvals only where the dispatcher implements them", () => {
     for (const operation of FINANCIAL_OPERATIONS) {
       const handled = dispatcherSource.includes(`approval.action === "${operation}"`);
@@ -66,20 +75,11 @@ describe("money operation inventory", () => {
     }
   });
 
-  it("reports the operations a second administrator cannot yet apply", () => {
-    // This list is the honest gap for Phase 2: a policy can cover these, but
-    // the approvals screen cannot apply them yet.
-    expect(pendingApprovalOperations().sort()).toEqual(
-      [
-        "branch.balance.declare",
-        "branch.transfer.approve",
-        "branch.transfer.create",
-        "susu.commission.reverse",
-      ].sort()
-    );
-    expect(executableApprovalOperations()).toHaveLength(
-      FINANCIAL_OPERATIONS.length - pendingApprovalOperations().length
-    );
+  it("reports no operation that a second administrator cannot apply", () => {
+    // Phase 2 closed the four FD-1 gaps: every registered operation now has a
+    // dispatcher path through its owning action.
+    expect(pendingApprovalOperations()).toEqual([]);
+    expect(executableApprovalOperations()).toHaveLength(FINANCIAL_OPERATIONS.length);
   });
 
   it("expires every approval and never asks for more than one approver", () => {

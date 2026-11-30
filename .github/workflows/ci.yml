@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main, "security/**", "release/**"]
-  pull_request:
-    branches: [main]
+  # Every PR is verified, including stacked PRs whose base is the Phase 1
+  # programme branch rather than main. Restricting this to main left PR #78
+  # with no status checks even though its head had passed local gates.
+  pull_request: {}
   workflow_dispatch:
   schedule:
     # Weekly supply-chain review; no deployment or production access.
@@ -154,8 +156,17 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
-      - name: Mobile browser tests
+      - name: Mobile browser and offline-shell tests
         run: npm run test:e2e -- --project=mobile-chromium
+        env:
+          CI: "true"
+          JWT_SECRET: e2e-secret-not-for-production
+          TURNSTILE_ENABLED: "false"
+          RATE_LIMIT_HMAC_SECRET: e2e-rate-limit-secret-32-bytes-long
+          MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+      - name: Financial-control desktop acceptance tests
+        run: npm run test:e2e -- --project=chromium e2e/correction.spec.ts e2e/role-workflows.spec.ts
         env:
           CI: "true"
           JWT_SECRET: e2e-secret-not-for-production

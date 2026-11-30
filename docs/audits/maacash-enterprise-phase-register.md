@@ -9,7 +9,7 @@ recorded here.
 | --- | --- | --- |
 | 0 | Fresh-branch integration of the location, subscription and privacy branch | **COMPLETE** |
 | 1 | Financial control: maker-checker, threshold engine, identity, append-only audit | **COMPLETE — re-audited 29 Nov 2026; CONDITIONALLY ACCEPTED** |
-| 2 | Complete maker-checker coverage, one approval vocabulary, policy administration | PLANNED — not implemented |
+| 2 | Complete maker-checker coverage, one approval vocabulary, policy administration | **COMPLETE — engineering criteria met; operational proof BLOCKED; CONDITIONALLY COMPLETE** |
 | 3 | Reconciliation depth, KYC, retention lifecycle, location evidence | PLANNED — not implemented |
 | 4 | Evidence exports, rollback drill, operational runbooks | PLANNED — not implemented |
 | 5 | Audit Pack productisation | PLANNED — reserved for the final phase |
@@ -222,6 +222,64 @@ Phase 5 (Audit Pack) is untouched by design; M and N remain RED.
 approved and applied by a second administrator; no second approval vocabulary
 remains; the policy screen publishes a version that a posting cites; the
 scorecard re-scores all seventeen with C and M at 5/5 or a written reason.
+
+## Phase 2 — complete financial control coverage
+
+**Branch:** `feat/maacash-enterprise-controls-phase2`, stacked on the Phase 1
+programme branch. **Report:**
+`docs/reports/maacash-enterprise-controls-phase2-report.md`.
+
+### What was delivered
+
+| Workstream | Deliverable | Where |
+| --- | --- | --- |
+| A | Commission reversal, branch-transfer request and approval, and branch balance declaration become real owning actions with payload-bound approvals and queue dispatchers | `src/lib/actions/commission-reversal.actions.ts`, `src/lib/actions/branch-transfer.actions.ts`, `src/lib/actions/financial-approval.actions.ts` |
+| B | `withdrawal-policy.ts` converted into an adapter over the shared engine; `MAX_APPROVALS = 1`; no independent approval authority remains | `src/lib/withdrawal-policy.ts`, `src/lib/finance/control-policy-engine.ts` |
+| C | Nullable-tenant money identities guarded by 16 expression unique indexes; no ownership guessed | migrations `20270210_*`, `20270211_*` |
+| D | Branch attribution on all audited money paths, with a verified inventory | section 8 of `docs/security/FINANCIAL-CONTROL-MATRIX.md` |
+| E | Reconciliation adjustments proposed, independently approved and applied exactly once, linked to source records | `src/lib/actions/susu-reconciliation.actions.ts` |
+| F | Policy draft/edit/publish screen with immutable published versions and an owner-threshold schedule with no invented values | `/susu/admin/financial-controls`, `docs/security/FINANCIAL-CONTROL-THRESHOLD-SCHEDULE.md` |
+| G | Approval queue explains operation, target, branch, policy, effect and expiry with accurate unavailable states | `src/components/susu/ApprovalsQueue.tsx` |
+| H | Serializable transfer reservations with release on cancel/reject/expire and rollback on failure | `src/lib/actions/branch-transfer.actions.ts`, `tests/pg-branch-transfer-reservation.test.ts` |
+
+### Verification (exact results)
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | exit 0, clean |
+| `npm run lint` | 0 errors, 220 warnings (219 pre-existing plus one unused import warning) |
+| `npx vitest run` | 203 files / 2297 tests passed (974.20 s), after declaration-reason fixes and independent-review corrections |
+| `npm run build` | exit 0, production build complete |
+| `npm run test:pg` | 20 files, 100 tests passed; 85 migrations applied |
+| `npm run test:e2e` | 142 passed, 0 failed (20.6 m), after the button-label and browser-safe step-up map fixes |
+| `db:migrate:status` / `migrate diff` | up to date / `No difference detected` |
+
+### Exit criteria disposition
+
+- Nine money operations requestable, independently approved and applicable:
+  **met in the engineering suite** for the ten controlled operations; the eight
+  non-floor operations require an owner policy to demand dual control.
+- No second approval vocabulary: **met**.
+- Policy screen publishes a version a posting cites: **met in tests**.
+- Branch attribution gaps closed: **met for the audited money paths**.
+- Nullable financial identity gaps closed: **met at database level**; a
+  production `NOT NULL` audit remains an owner decision.
+- Reconciliation adjustments use the unified decision: **met**.
+- Transfer reservations concurrency safe: **met on PostgreSQL**.
+- All seventeen capabilities reassessed: **met**.
+
+Operational proof is **partial**: a dedicated loopback PostgreSQL QA database
+was provisioned and the synthetic business seeded; three operations were
+verified through real maker/approver sessions. External HTTPS deployment,
+commission reversal request UI, reconciliation adjustment proposal UI and owner
+thresholds remain blocked or outstanding. Owner provisioning requirements are in
+`docs/testing/QA-ENVIRONMENT-SETUP.md`; threshold choices are in
+`docs/security/FINANCIAL-THRESHOLD-DECISION-REGISTER.md`. CI originally did not
+run on the stacked PR because the workflow filtered `pull_request` to `main`;
+this was corrected on the Phase 2 branch without disabling the Prisma guard.
+Business evidence is `NOT YET VALIDATED`. Verdict: **CONDITIONALLY COMPLETE**.
+Phase 2 does not upgrade the programme from 0 GREEN and does not authorise
+deployment.
 
 ## Phase 3 — depth (planned, not implemented)
 

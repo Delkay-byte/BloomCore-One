@@ -32,8 +32,11 @@ import {
 import {
   consumeFinancialApproval,
   decideDualControl,
-  recordSingleAdministratorException,
+  recordSingleAdministratorExceptionTx,
+  type ApprovalContext,
 } from "@/lib/security/dual-control";
+import { resolveControlDecision, serializePolicyVersionIds } from "@/lib/finance/control-policy";
+import { operationFingerprint } from "@/lib/finance/operation-fingerprint";
 
 class RemittanceConflictError extends Error {
   constructor() {
@@ -612,18 +615,37 @@ export async function reverseRemittance(params: {
     return { success: false, error: "This remittance has already been reversed." };
   }
 
-  const dual = await decideDualControl(
-    {
-      tenantId: ctx.tenantId,
-      action: "susu.remittance.reverse",
-      targetType: "remittance",
-      targetId: original.id,
-      amountMinor: Math.round(Number(original.remittedAmount) * 100),
-      reason,
-      requesterId: ctx.userId,
-    },
-    params.approvalId
-  );
+  const amountMinor = Math.round(Number(original.remittedAmount) * 100);
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "susu.remittance.reverse",
+    amountPesewa: amountMinor,
+    branchId: original.branchId ?? null,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+  }
+  const payloadHash = operationFingerprint("susu.remittance.reverse", {
+    remittanceId: original.id,
+    amountMinor,
+    reason,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "susu.remittance.reverse",
+    targetType: "remittance",
+    targetId: original.id,
+    scopeBranchId: original.branchId ?? null,
+    amountMinor,
+    payloadHash,
+    policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+    requestKey: `remittance-reversal:${original.id}`,
+    reason,
+    requesterId: ctx.userId,
+    singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
+  };
+  const dual = await decideDualControl(approvalContext, params.approvalId);
   if (dual.kind === "denied") return { success: false, error: dual.error };
   if (dual.kind === "pending") {
     return {
@@ -654,6 +676,9 @@ export async function reverseRemittance(params: {
         action: "susu.remittance.reverse",
         targetId: original.id,
         actorId: ctx.userId,
+        amountMinor,
+        payloadHash,
+        scopeBranchId: original.branchId ?? null,
       });
       if (!consumed) throw new Error("APPROVAL_INVALID");
     }
@@ -688,6 +713,9 @@ export async function reverseRemittance(params: {
           reason,
         },
       });
+      if (dual.exceptionUsed) {
+        await recordSingleAdministratorExceptionTx(tx, approvalContext);
+      }
     }
   }).catch((error) => {
     if (error instanceof StepUpDeniedError) {
@@ -715,18 +743,6 @@ export async function reverseRemittance(params: {
   }
   if (updatedCount !== 1) {
     return { success: false, error: "This remittance has already been reversed." };
-  }
-
-  if (dual.exceptionUsed) {
-    await recordSingleAdministratorException({
-      tenantId: ctx.tenantId,
-      action: "susu.remittance.reverse",
-      targetType: "remittance",
-      targetId: original.id,
-      amountMinor: Math.round(Number(original.remittedAmount) * 100),
-      reason,
-      requesterId: ctx.userId,
-    });
   }
 
   revalidatePath("/susu/admin/remittances");

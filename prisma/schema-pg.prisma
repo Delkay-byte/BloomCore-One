@@ -81,6 +81,7 @@ model Location {
   susuReconciliations SusuReconciliation[]
   dailyCollectorClosings DailyCollectorClosing[]
   supportRequests      SupportRequest[]
+  balanceDeclarations  BranchBalanceDeclaration[]
 
   tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
 
@@ -1224,16 +1225,101 @@ model Commission {
   basis        String // "one_day_contribution"
   triggeredBy  String // "first_withdrawal"
   recordedById String
+  /// Branch responsible for the commission when it was earned. Written once;
+  /// a later staff reassignment never rewrites history.
+  branchId     String?
+  /// Set on the original row when a second administrator reverses it.
+  reversedAt   DateTime?
+  reversedById String?
+  reversalReason String?
+  /// Set on the compensating (negative) row, pointing at the original. Unique
+  /// so one commission can never be reversed twice.
+  reversalOfId String?  @unique
   createdAt    DateTime @default(now())
 
   account SusuAccount @relation(fields: [accountId], references: [id])
   cycle   SusuCycle   @relation(fields: [cycleId], references: [id])
 
-  tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
+  tenant    BusinessTenant?    @relation(fields: [tenantId], references: [id])
+  reversals CommissionReversal[]
 
   @@index([accountId])
   @@index([cycleId])
   @@index([tenantId])
+  @@index([tenantId, branchId])
+  @@index([tenantId, reversedAt])
+}
+
+/// Maker-checker request for reversing an earned commission.
+///
+/// The lifecycle is request -> independent approval -> posted exactly once.
+/// status is pending | approved | rejected | expired | consumed. The ledger
+/// effect is a compensating negative Commission row; the original is never
+/// edited or deleted.
+model CommissionReversal {
+  id               String   @id @default(cuid())
+  tenantId         String?
+  commissionId     String   @unique
+  accountId        String
+  cycleId          String
+  branchId         String?
+  /// Always a positive integer pesewa amount (the commission being reversed).
+  amountPesewa     Int
+  reason           String
+  status           String   @default("pending")
+  requestedById    String
+  approvedById     String?
+  /// The core maker-checker request that authorised this application.
+  approvalId       String?  @unique
+  /// SHA-256 of the exact approved payload, re-checked at application time.
+  payloadHash      String
+  policyVersionIds String?
+  expiresAt        DateTime
+  decidedAt        DateTime?
+  consumedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant     BusinessTenant? @relation(fields: [tenantId], references: [id])
+  commission Commission      @relation(fields: [commissionId], references: [id])
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, branchId])
+  @@index([tenantId, accountId])
+}
+
+/// A declared branch cash/float balance, held for independent approval before
+/// it replaces the declared position. expectedPesewa is derived from the
+/// branch's own source records at request time and never guessed; the variance
+/// is stored so a declaration can never silently overwrite a discrepancy.
+model BranchBalanceDeclaration {
+  id               String   @id @default(cuid())
+  tenantId         String?
+  locationId       String
+  assetType        String
+  declaredPesewa   Int
+  expectedPesewa   Int?
+  variancePesewa   Int?
+  reason           String
+  evidenceRef      String?
+  status           String   @default("pending")
+  requestedById    String
+  approvedById     String?
+  /// The core maker-checker request that authorised this application.
+  approvalId       String?  @unique
+  payloadHash      String
+  policyVersionIds String?
+  expiresAt        DateTime
+  decidedAt        DateTime?
+  consumedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant   BusinessTenant? @relation(fields: [tenantId], references: [id])
+  location Location        @relation(fields: [locationId], references: [id])
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, locationId, assetType])
 }
 
 model CardFee {
@@ -1870,6 +1956,7 @@ model ReconciliationLine {
 model ReconciliationAdjustment {
   id          String   @id @default(cuid())
   tenantId    String?
+  branchId    String?
   sessionId   String
   /// The correction workflow this adjustment references (remittance reversal,
   /// daily account correction, etc.). referenceType/referenceId are polymorphic.
@@ -1880,7 +1967,9 @@ model ReconciliationAdjustment {
   declaredAmount Decimal?
   correctedAmount Decimal?
   variance       Decimal   @default(0)
-  /// proposed | linked | completed | rejected
+  /// proposed | pending_approval | approved | applied | linked | completed |
+  /// rejected | expired. The financial effect is posted only in the applied
+  /// transition, by the independent approver, exactly once.
   status         String   @default("proposed")
   reason         String?
   evidenceRef    String?
@@ -1888,6 +1977,15 @@ model ReconciliationAdjustment {
   caseId         String?
   proposedById   String
   proposedAt     DateTime @default(now())
+  /// Core maker-checker request that authorises the adjustment (when needed).
+  approvalId     String?  @unique
+  policyVersionIds String?
+  payloadHash    String?
+  appliedById    String?
+  appliedAt      DateTime?
+  /// The financial record the applied adjustment produced (never the source).
+  financialReferenceType String?
+  financialReferenceId   String?
   linkedById     String?
   linkedAt       DateTime?
   createdAt      DateTime @default(now())
@@ -1899,6 +1997,7 @@ model ReconciliationAdjustment {
   @@index([tenantId, sessionId, status])
   @@index([sessionId, referenceType, referenceId])
   @@index([tenantId, caseId])
+  @@index([tenantId, branchId, status])
 }
 
 /// Phase 2: offline sync attempt trace, extended so a reconciliation session
@@ -2499,6 +2598,8 @@ model BusinessTenant {
   contributionAllocations      ContributionAllocation[]
   withdrawals                  Withdrawal[]
   commissions                  Commission[]
+  commissionReversals          CommissionReversal[]
+  branchBalanceDeclarations    BranchBalanceDeclaration[]
   cardFees                     CardFee[]
   collectors                   Collector[]
   collectorCustomerAssignments CollectorCustomerAssignment[]

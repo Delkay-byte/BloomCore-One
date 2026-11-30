@@ -7,8 +7,9 @@ export const metadata = { title: "Financial approvals" };
 export const dynamic = "force-dynamic";
 
 /**
- * Residual E: maker-checker queue. A correction requested by one administrator
- * is posted only after a different active administrator approves it here.
+ * Maker-checker queue for every financial operation in the unified registry.
+ * A request from one administrator is applied only after a different active
+ * administrator confirms their own step-up here.
  */
 export default async function ApprovalsPage() {
   await requireTenantAdminSusu();
@@ -18,7 +19,7 @@ export default async function ApprovalsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Financial approvals"
-        description="Sensitive corrections and reversals that need a second administrator."
+        description="Money operations waiting for a different administrator. Each card states the exact effect, policy version and one-time application."
       />
       <ApprovalsQueue initial={rows} />
     </div>

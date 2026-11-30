@@ -21,6 +21,7 @@ import {
   prisma,
   recordContribution,
 } from "./setup";
+import { allowSoleAdministratorException } from "./helpers/sole-admin";
 
 const { mockCookieStore } = vi.hoisted(() => ({
   mockCookieStore: new Map<string, string>(),
@@ -126,6 +127,9 @@ async function fixture(withSecondAdmin: boolean) {
     where: { id: contribution.id },
     data: { tenantId: tenant.id },
   });
+  if (!withSecondAdmin) {
+    await allowSoleAdministratorException(tenant.id, admin.id, "susu.contribution.reverse");
+  }
   return { tenant, admin, second, customer, contribution };
 }
 

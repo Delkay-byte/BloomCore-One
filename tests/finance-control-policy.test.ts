@@ -166,6 +166,23 @@ describe("control policy evaluation", () => {
     expect(decision.singleAdministratorException).toBe(true);
   });
 
+  it("does not let a narrow rule allow the exception a tenant rule forbids", () => {
+    const decision = evaluateControlPolicy(
+      [
+        rule({ id: "tenant", requiredApprovals: 1, allowSingleAdministratorException: false }),
+        rule({
+          id: "actor",
+          scopeType: "actor",
+          scopeId: "admin-1",
+          allowSingleAdministratorException: true,
+        }),
+      ],
+      query({ secondAdministratorAvailable: false })
+    );
+    expect(decision.blocked).toBe(true);
+    expect(decision.singleAdministratorException).toBe(false);
+  });
+
   it("takes the strictest rule when tenant, branch and actor rules overlap", () => {
     const decision = evaluateControlPolicy(
       [

@@ -46,6 +46,8 @@ import {
   resolveBranchTransfer,
 } from "@/lib/actions/branch-transfer.actions";
 import { verifyPasswordAction } from "@/lib/actions/auth.actions";
+import { approveFinancialApproval } from "@/lib/actions/financial-approval.actions";
+import { createControlPolicyVersion } from "@/lib/finance/control-policy";
 import { loadLocationPositions, loadBranchPositionBoard } from "@/lib/branch-transfers-service";
 import {
   assetPosition,
@@ -479,6 +481,125 @@ describe("branch transfer lifecycle", () => {
     ).toBe(1);
   });
 
+  it("keeps a policy-controlled request in draft until a different administrator applies it", async () => {
+    const f = await fixture();
+    await declare(f, f.source.id, "cash", 1000);
+    await createControlPolicyVersion({
+      tenantId: f.tenant.id,
+      operation: "branch.transfer.create",
+      scopeType: "tenant",
+      requiredApprovals: 1,
+      requireStepUp: true,
+      allowSingleAdministratorException: false,
+      changeReason: "Owner requires a second administrator for transfer requests",
+      createdById: f.adminOne.id,
+    });
+
+    await setSession("admin", f.adminOne);
+    const created = await createBranchTransfer(
+      transferInput({
+        sourceLocationId: f.source.id,
+        destinationLocationId: f.destination.id,
+        amount: 200,
+      })
+    );
+    expect(created.success, created.error).toBe(true);
+    expect(created.requiresApproval).toBe(true);
+    const transferId = (created.data as { transferId: string }).transferId;
+    expect(
+      (await prisma.branchTransfer.findUniqueOrThrow({ where: { id: transferId } })).status
+    ).toBe("draft");
+
+    await setSession("admin", f.adminOne);
+    const before = await loadLocationPositions(f.tenant.id, f.source.id);
+    expect(before.find((asset) => asset.assetType === "cash")?.effective).toBe(1000);
+
+    await setSession("admin", f.adminTwo);
+    const token = await verifyPasswordAction("Test1234!", {
+      module: "admin",
+      purpose: "finance.branch_transfer.create",
+      targetType: "branchTransfer",
+      targetId: transferId,
+      context: { amountMinor: "20000" },
+    });
+    expect(token.success, token.error).toBe(true);
+    const applied = await approveFinancialApproval(
+      created.approvalId!,
+      (token.data as { stepUpToken: string }).stepUpToken
+    );
+    expect(applied.success, applied.error).toBe(true);
+    expect(
+      (await prisma.branchTransfer.findUniqueOrThrow({ where: { id: transferId } })).status
+    ).toBe("requested");
+    const after = await loadLocationPositions(f.tenant.id, f.source.id);
+    expect(after.find((asset) => asset.assetType === "cash")?.effective).toBe(800);
+  });
+
+  it("consumes the queued second signature when policy requires approval to release", async () => {
+    const f = await fixture();
+    await declare(f, f.source.id, "cash", 1000);
+    await createControlPolicyVersion({
+      tenantId: f.tenant.id,
+      operation: "branch.transfer.approve",
+      scopeType: "tenant",
+      requiredApprovals: 1,
+      requireStepUp: true,
+      allowSingleAdministratorException: false,
+      changeReason: "Owner requires a second administrator to release a branch transfer",
+      createdById: f.adminOne.id,
+    });
+
+    await setSession("admin", f.adminOne);
+    const created = await createBranchTransfer(
+      transferInput({
+        sourceLocationId: f.source.id,
+        destinationLocationId: f.destination.id,
+        amount: 200,
+      })
+    );
+    expect(created.success, created.error).toBe(true);
+    expect(created.approvalId).toBeTruthy();
+    const transferId = (created.data as { transferId: string }).transferId;
+
+    // The initiator cannot release their own transfer, even with the approval.
+    expect((await approveBranchTransfer({ id: transferId })).success).toBe(false);
+
+    await setSession("admin", f.adminTwo);
+    const token = await verifyPasswordAction("Test1234!", {
+      module: "admin",
+      purpose: "finance.branch_transfer.approve",
+      targetType: "branchTransfer",
+      targetId: transferId,
+      context: { amountMinor: "20000" },
+    });
+    expect(token.success, token.error).toBe(true);
+    const applied = await approveFinancialApproval(
+      created.approvalId!,
+      (token.data as { stepUpToken: string }).stepUpToken
+    );
+    expect(applied.success, applied.error).toBe(true);
+    expect(applied.executed).toBe(true);
+
+    const row = await prisma.branchTransfer.findUniqueOrThrow({ where: { id: transferId } });
+    expect(row.status).toBe("approved");
+    expect(row.approvedById).toBe(f.adminTwo.id);
+    const approval = await prisma.financialApproval.findUniqueOrThrow({
+      where: { id: created.approvalId! },
+    });
+    expect(approval.status).toBe("consumed");
+    expect(approval.requestedBy).toBe(f.adminOne.id);
+
+    // Replaying the consumed approval cannot release the transfer twice.
+    const replay = await approveFinancialApproval(
+      created.approvalId!,
+      (token.data as { stepUpToken: string }).stepUpToken
+    );
+    expect(replay.success).toBe(false);
+    expect(
+      (await prisma.branchTransfer.findUniqueOrThrow({ where: { id: transferId } })).status
+    ).toBe("approved");
+  });
+
   it("enforces location roles for dispatch and receipt", async () => {
     const f = await fixture();
     await declare(f, f.source.id, "cash", 1000);
@@ -556,7 +677,7 @@ describe("variance, step-up and isolation", () => {
       purpose: "finance.branch_transfer.resolve",
       targetType: "branchTransfer",
       targetId: transferId,
-      context: { amountMinor: 40000 },
+      context: { amountMinor: "40000" },
     });
     expect(grant.success).toBe(true);
     const resolved = await resolveBranchTransfer({
@@ -589,7 +710,7 @@ describe("variance, step-up and isolation", () => {
       purpose: "finance.branch_transfer.approve",
       targetType: "branchTransfer",
       targetId: transferId,
-      context: { amountMinor: 150000 },
+      context: { amountMinor: "150000" },
     });
     expect(grant.success).toBe(true);
     const approved = await approveBranchTransfer({

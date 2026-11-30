@@ -25,6 +25,80 @@ Reassessment: **Phase 1 independent re-audit, 29 November 2026.** Phase status:
 
 ---
 
+## Phase 2 reassessment (29 November 2026)
+
+Branch: `feat/maacash-enterprise-controls-phase2`, stacked on the Phase 1
+programme branch. Full narrative and verification:
+`docs/reports/maacash-enterprise-controls-phase2-report.md`. The Phase 1
+criteria and evidence below remain the historical record and are not rewritten.
+
+| Slot | Capability | Baseline | Phase 1 | Phase 2 | Status | Phase 2 evidence / reason |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| A | Tenant isolation | 4 | 4 | 4 | AMBER | FD-8: 16 expression unique indexes on `COALESCE(tenantId, '__null_tenant__')`; proven on disposable PostgreSQL. `NOT NULL` production data audit outstanding. |
+| B | Branch accountability | 3 | 3 | 4 | AMBER | FD-5: branch attribution on commission, transfer, declaration and reversal audit rows; inventory in section 8 of `FINANCIAL-CONTROL-MATRIX.md`. |
+| C | Separation of duties | 3 | 4 | 4 | AMBER | All ten registry rows have a real owning action and queue dispatcher; independent approval for the eight non-floor operations remains owner-policy-gated. |
+| D | High-value thresholds / risk-based controls | 1 | 2 | 2 | RED | Policy screen and threshold schedule exist; every GH₵ value is still an owner decision. No synthetic policy published. |
+| E | Evidence capture | 2 | 2 | 3 | AMBER | Declaration evidence references, reconciliation source links, payload fingerprints on controlled operations. |
+| F | Policy versioning | 1 | 4 | 4 | AMBER | Draft create/edit/publish with immutable published versions; operational publishing in the real QA app not verified. |
+| G | Audit trail integrity | 3 | 3 | 4 | AMBER | Actor, branch, policy ids, fingerprint, amount, reason and outcome on the new money-path audit rows; append-only role boundary unchanged. |
+| H | Remittance / payment reconciliation | 3 | 4 | 4 | AMBER | Reconciliation adjustments now proposed, approved and applied once; no real-session proof. |
+| I | Discrepancy management | 3 | 3 | 4 | AMBER | Adjustment bound to discrepancy and source records; changed payload and stale approval refused. |
+| J | Idempotency / payment integrity | 4 | 4 | 4 | AMBER | No regression; duplicate submission and replay tests green on SQLite and PostgreSQL. |
+| K | Concurrency-safe approvals | 4 | 4 | 4 | AMBER | PG transfer-reservation and adjustment lifecycle tests green on a UTF8 loopback cluster. |
+| L1 | Customer disputes | 4 | 4 | 4 | AMBER | No Phase 2 change. |
+| L2 | Reversals | 3 | 3 | 4 | AMBER | Commission reversal is a compensating, uniquely linked, maker-checked entry. |
+| M | Reporting / audit-pack readiness | 2 | 2 | 2 | RED | Audit Pack productisation reserved for Phase 5. |
+| N | Institutional / regulatory readiness | 2 | 2 | 2 | RED | No pilot or independently verifiable institutional artefacts. |
+| O1 | MoMo maturity | 3 | 3 | 3 | AMBER | No Phase 2 change. |
+| O2 | Susu maturity | 3 | 3 | 4 | AMBER | Four previously inert operations can be requested, approved and applied through their owning actions. |
+
+**Phase 2 totals: 0 GREEN, 14 AMBER, 3 RED — 60/85 criteria (70.6%).**
+A later QA task provisioned a dedicated loopback PostgreSQL QA database and
+ran the guarded generator there. Real maker/approver/worker sessions verified
+all ten registry operations, including commission reversal, reconciliation
+adjustment, branch-transfer approval, daily-account correction and withdrawal
+reversal. External HTTPS deployment, cross-tenant live tests and owner
+thresholds remain outstanding; business evidence is `NOT YET VALIDATED` for
+every capability. No capability is GREEN on engineering or synthetic
+operational evidence alone, and no score changed. Evidence:
+`docs/testing/QA-PROVISIONING-AND-VERIFICATION-REPORT.md` and
+`docs/testing/PHASE2-WORKFLOW-COMPLETION-REPORT.md`.
+
+**Final Phase 2 operational addendum (30 November 2026).** Three remaining
+lifecycles were then exercised in the same persistent `qa-demo-tenant` through
+the running application, each with a maker session and a genuinely separate
+approver session, and each was checked against the database afterwards:
+
+- `branch.transfer.approve` — `TRF-20261130-41AA36` requested by
+  `qa-admin-a` at 18:26:48 and approved by `qa-admin-b` at 21:06:28; the
+  source float shows the 20.00 reservation (150.00 declared → 130.00
+  available). The initiator's own approval attempt was refused by the server.
+- `finance.daily_account.correct` — scenario `qa-demo-tenant-daily-scenario-001`
+  corrected from closing cash 610.00 / commission 0.00 to 635.00 / 25.00 at
+  revision 1; the approval recorded `expectedRevision 0` and a 2,500-pesewa
+  effect, was consumed once by `qa-admin-b`, and the account balanced
+  (`calculatedDifference` 0.00). The figures did not move while the request was
+  pending.
+- `susu.withdrawal.reverse` — `qa-demo-tenant-withdrawal-041` reversed at
+  21:20:40 by `qa-admin-b`; one linked reversal row
+  (`REV-W-efd2bc007f33a2ca`) restores the customer account to its pre-withdrawal
+  total (contributions 100.00, signed withdrawals 0.00). A stale seeded approval
+  whose target was already reversed was refused with "Only a completed
+  withdrawal can be reversed" and left no new row.
+
+Mobile layouts (390 × 844) were exercised for the approvals queue, its
+confirmation panel, the commission-reversal request, the reconciliation
+proposal, the transfer board and detail, the daily-account correction form and
+the withdrawal-reversal dialogs: no document-level horizontal overflow, values
+visible, dialogs inside the viewport. Full detail and the remaining usability
+observations are in `docs/testing/PHASE2-FINAL-OPERATIONAL-ACCEPTANCE.md`.
+
+Scores are **unchanged**: these runs are synthetic single-tenant operational
+evidence, the ten owner thresholds are still unpublished, external HTTPS QA is
+still unauthorised and business evidence remains `NOT YET VALIDATED`.
+
+---
+
 ## How to read this scorecard
 
 - **Score** is the number of the capability's five criteria that pass, 0–5.

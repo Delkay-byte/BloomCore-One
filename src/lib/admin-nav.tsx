@@ -74,6 +74,7 @@ export const navSections: NavSection[] = [
       { href: "/admin/history", label: "Money & History", icon: BookText },
       { href: "/admin/reports", label: "Reports", icon: ClipboardList },
       { href: "/admin/reports/consolidated", label: "Consolidated Report", icon: FileBarChart },
+      { href: "/admin/approvals", label: "Financial Approvals", icon: ShieldCheck },
     ],
   },
   {
@@ -86,12 +87,14 @@ export const navSections: NavSection[] = [
       { href: "/susu/admin/collectors", label: "Collectors", icon: Footprints },
       { href: "/susu/admin/contributions", label: "Contributions", icon: Banknote },
       { href: "/susu/admin/withdrawals", label: "Withdrawals", icon: Landmark },
+      { href: "/susu/admin/commissions", label: "Commission Reversals", icon: Banknote },
       {
         href: "/susu/admin/withdrawal-requests",
         label: "Withdrawal Requests",
         icon: Banknote,
       },
       { href: "/susu/admin/withdrawal-controls", label: "Withdrawal Controls", icon: ShieldCheck },
+      { href: "/susu/admin/financial-controls", label: "Financial Controls", icon: Scale },
       { href: "/susu/admin/remittances", label: "Money Handed In", icon: Vault },
       { href: "/susu/admin/reconciliation", label: "Reconciliation", icon: Scale },
       { href: "/susu/admin/reconciliation/daily-closing", label: "Daily Closing", icon: Clock3 },

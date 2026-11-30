@@ -14,8 +14,11 @@ import { stepUpSessionBinding } from "@/lib/security/step-up";
 import {
   consumeFinancialApproval,
   decideDualControl,
-  recordSingleAdministratorException,
+  recordSingleAdministratorExceptionTx,
+  type ApprovalContext,
 } from "@/lib/security/dual-control";
+import { resolveControlDecision, serializePolicyVersionIds } from "@/lib/finance/control-policy";
+import { operationFingerprint } from "@/lib/finance/operation-fingerprint";
 
 export interface ReversalResponse {
   success: boolean;
@@ -75,20 +78,38 @@ export async function reverseWithdrawal(input: {
     return { success: false, error: "This withdrawal has already been reversed." };
   }
 
-  // Residual E: maker-checker before any write. A second active administrator
-  // must approve; a sole administrator uses the audited exception path.
-  const dual = await decideDualControl(
-    {
-      tenantId: ctx.tenantId,
-      action: "susu.withdrawal.reverse",
-      targetType: "withdrawal",
-      targetId: original.id,
-      amountMinor: Math.round(Number(original.netAmount) * 100),
-      reason,
-      requesterId: ctx.userId,
-    },
-    input.approvalId
-  );
+  // Maker-checker before any write, decided by the unified policy engine.
+  const amountMinor = Math.round(Number(original.netAmount) * 100);
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "susu.withdrawal.reverse",
+    amountPesewa: amountMinor,
+    branchId: original.branchId ?? null,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+  }
+  const payloadHash = operationFingerprint("susu.withdrawal.reverse", {
+    withdrawalId: original.id,
+    amountMinor,
+    reason,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "susu.withdrawal.reverse",
+    targetType: "withdrawal",
+    targetId: original.id,
+    scopeBranchId: original.branchId ?? null,
+    amountMinor,
+    payloadHash,
+    policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+    requestKey: `withdrawal-reversal:${original.id}`,
+    reason,
+    requesterId: ctx.userId,
+    singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
+  };
+  const dual = await decideDualControl(approvalContext, input.approvalId);
   if (dual.kind === "denied") return { success: false, error: dual.error };
   if (dual.kind === "pending") {
     return {
@@ -121,6 +142,9 @@ export async function reverseWithdrawal(input: {
           action: "susu.withdrawal.reverse",
           targetId: original.id,
           actorId: ctx.userId,
+          amountMinor,
+          payloadHash,
+          scopeBranchId: original.branchId ?? null,
         });
         if (!consumed) throw new Error("APPROVAL_INVALID");
       }
@@ -173,6 +197,7 @@ export async function reverseWithdrawal(input: {
             tenantId: ctx.tenantId,
             accountId: original.accountId,
             cycleId: original.cycleId,
+            branchId: original.branchId ?? null,
             amount: -Number(original.commissionAmount),
             basis: "reversal",
             triggeredBy: "withdrawal_reversal",
@@ -202,20 +227,12 @@ export async function reverseWithdrawal(input: {
         },
       });
 
+      if (dual.exceptionUsed) {
+        await recordSingleAdministratorExceptionTx(tx, approvalContext);
+      }
+
       return reversal;
     });
-
-    if (dual.exceptionUsed) {
-      await recordSingleAdministratorException({
-        tenantId: ctx.tenantId,
-        action: "susu.withdrawal.reverse",
-        targetType: "withdrawal",
-        targetId: original.id,
-        amountMinor: Math.round(Number(original.netAmount) * 100),
-        reason,
-        requesterId: ctx.userId,
-      });
-    }
 
     revalidatePath("/susu/admin/withdrawals");
     revalidatePath("/susu/admin/history");
@@ -286,18 +303,37 @@ export async function reverseContribution(input: {
     return { success: false, error: "This contribution has already been reversed." };
   }
 
-  const dual = await decideDualControl(
-    {
-      tenantId: ctx.tenantId,
-      action: "susu.contribution.reverse",
-      targetType: "contribution",
-      targetId: original.id,
-      amountMinor: Math.round(Number(original.amount) * 100),
-      reason,
-      requesterId: ctx.userId,
-    },
-    input.approvalId
-  );
+  const amountMinor = Math.round(Number(original.amount) * 100);
+  const control = await resolveControlDecision({
+    tenantId: ctx.tenantId,
+    operation: "susu.contribution.reverse",
+    amountPesewa: amountMinor,
+    branchId: original.branchId ?? null,
+    actorId: ctx.userId,
+  });
+  if (control.blocked) {
+    return { success: false, error: control.blockMessage ?? control.blockReason ?? "Blocked by policy." };
+  }
+  const payloadHash = operationFingerprint("susu.contribution.reverse", {
+    contributionId: original.id,
+    amountMinor,
+    reason,
+  });
+  const approvalContext: ApprovalContext = {
+    tenantId: ctx.tenantId,
+    action: "susu.contribution.reverse",
+    targetType: "contribution",
+    targetId: original.id,
+    scopeBranchId: original.branchId ?? null,
+    amountMinor,
+    payloadHash,
+    policyVersionIds: serializePolicyVersionIds(control.policyVersionIds),
+    requestKey: `contribution-reversal:${original.id}`,
+    reason,
+    requesterId: ctx.userId,
+    singleAdministratorException: control.singleAdministratorException ? "allow" : "deny",
+  };
+  const dual = await decideDualControl(approvalContext, input.approvalId);
   if (dual.kind === "denied") return { success: false, error: dual.error };
   if (dual.kind === "pending") {
     return {
@@ -330,6 +366,9 @@ export async function reverseContribution(input: {
           action: "susu.contribution.reverse",
           targetId: original.id,
           actorId: ctx.userId,
+          amountMinor,
+          payloadHash,
+          scopeBranchId: original.branchId ?? null,
         });
         if (!consumed) throw new Error("APPROVAL_INVALID");
       }
@@ -376,20 +415,12 @@ export async function reverseContribution(input: {
         },
       });
 
+      if (dual.exceptionUsed) {
+        await recordSingleAdministratorExceptionTx(tx, approvalContext);
+      }
+
       return row;
     });
-
-    if (dual.exceptionUsed) {
-      await recordSingleAdministratorException({
-        tenantId: ctx.tenantId,
-        action: "susu.contribution.reverse",
-        targetType: "contribution",
-        targetId: original.id,
-        amountMinor: Math.round(Number(original.amount) * 100),
-        reason,
-        requesterId: ctx.userId,
-      });
-    }
 
     revalidatePath("/susu/admin/contributions");
     revalidatePath("/susu/admin/history");

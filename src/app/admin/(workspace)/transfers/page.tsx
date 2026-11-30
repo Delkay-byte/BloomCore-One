@@ -6,12 +6,16 @@ import { AlertTriangle, ArrowRightLeft, Banknote, RefreshCw, Vault } from "lucid
 import CediAmount from "@/components/CediAmount";
 import Notice from "@/components/ui/Notice";
 import {
+  approveBranchTransfer,
   createBranchTransfer,
   declareBranchBalance,
   getBranchTransferBoard,
+  getTransferActorId,
   getTransferLocationOptions,
   type BranchTransferBoardView,
+  type BranchTransferView,
 } from "@/lib/actions/branch-transfer.actions";
+import ReauthDialog from "@/components/ReauthDialog";
 import {
   BRANCH_ASSET_DEFINITIONS,
   BRANCH_ASSET_TYPES,
@@ -37,6 +41,8 @@ export default function AdminTransfersPage() {
     Array<{ id: string; name: string; code: string }>
   >([]);
   const [declaredKeys, setDeclaredKeys] = useState<string[]>([]);
+  const [actorId, setActorId] = useState("");
+  const [approveTarget, setApproveTarget] = useState<BranchTransferView | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -60,10 +66,12 @@ export default function AdminTransfersPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [board, options] = await Promise.all([
+      const [board, options, currentActor] = await Promise.all([
         getBranchTransferBoard(),
         getTransferLocationOptions(),
+        getTransferActorId(),
       ]);
+      setActorId(currentActor);
       setData(board);
       setLocations(options.locations);
       setDeclaredKeys(options.declared);
@@ -100,7 +108,7 @@ export default function AdminTransfersPage() {
         locationId: declaration.locationId,
         assetType: declaration.assetType,
         declaredBalance: Number(declaration.declaredBalance),
-        note: declaration.note.trim() || undefined,
+        reason: declaration.note.trim(),
       });
       if (!result.success) {
         setError(result.error ?? "The declaration could not be saved.");
@@ -141,6 +149,34 @@ export default function AdminTransfersPage() {
         purpose: "",
         idempotencyKey: newKey(),
       }));
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function performApproval(stepUpToken: string) {
+    if (!approveTarget || busy) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const result = await approveBranchTransfer({
+        id: approveTarget.id,
+        stepUpToken,
+      });
+      if (!result.success) {
+        if (result.requiresApproval) {
+          setSuccess("Approval recorded. The transfer is held for the policy-required second signature.");
+          setApproveTarget(null);
+          await load();
+          return;
+        }
+        setError(result.error ?? "The transfer could not be approved.");
+        return;
+      }
+      setSuccess("Transfer approved. The source branch position is reserved and dispatch is now allowed.");
+      setApproveTarget(null);
       await load();
     } finally {
       setBusy(false);
@@ -241,9 +277,11 @@ export default function AdminTransfersPage() {
                   placeholder="0.00"
                 />
               </Field>
-              <Field label="Note (optional)">
+              <Field label="Reason (required, at least 10 characters)">
                 <input
                   type="text"
+                  required
+                  minLength={10}
                   maxLength={300}
                   value={declaration.note}
                   onChange={(e) => setDeclaration({ ...declaration, note: e.target.value })}
@@ -253,7 +291,7 @@ export default function AdminTransfersPage() {
                 <button
                   type="button"
                   onClick={handleDeclare}
-                  disabled={busy || !declaration.locationId}
+                  disabled={busy || !declaration.locationId || declaration.note.trim().length < 10}
                   className="btn btn-primary w-full"
                 >
                   Save declaration
@@ -442,9 +480,21 @@ export default function AdminTransfersPage() {
                         </td>
                         <td className="text-xs">{row.initiatedByName ?? "—"}</td>
                         <td className="text-right">
-                          <Link href={`/admin/transfers/${row.id}`} className="text-xs font-semibold text-brand-700 hover:underline">
-                            Open
-                          </Link>
+                          <div className="flex items-center justify-end gap-3">
+                            {row.status === "requested" && row.initiatedById !== actorId ? (
+                              <button
+                                type="button"
+                                onClick={() => setApproveTarget(row)}
+                                disabled={busy}
+                                className="text-xs font-semibold text-brand-700 hover:underline disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                            ) : null}
+                            <Link href={`/admin/transfers/${row.id}`} className="text-xs font-semibold text-brand-700 hover:underline">
+                              Open
+                            </Link>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -462,6 +512,20 @@ export default function AdminTransfersPage() {
           </p>
         </>
       )}
+
+      <ReauthDialog
+        open={Boolean(approveTarget)}
+        onClose={() => setApproveTarget(null)}
+        onConfirmed={performApproval}
+        title="Approve this branch transfer"
+        description={`You are approving ${approveTarget?.reference ?? "this transfer"} of ${approveTarget ? approveTarget.amount.toFixed(2) : "0.00"} cedis from ${approveTarget?.sourceLocationName ?? "the source branch"} to ${approveTarget?.destinationLocationName ?? "the destination branch"}.`}
+        actionLabel="Approve transfer"
+        module="admin"
+        purpose="finance.branch_transfer.approve"
+        targetType="branchTransfer"
+        targetId={approveTarget?.id}
+        context={approveTarget ? { amountMinor: String(Math.round(approveTarget.amount * 100)) } : undefined}
+      />
     </div>
   );
 }

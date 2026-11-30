@@ -52,12 +52,13 @@ describe("withdrawal policy validation", () => {
 });
 
 describe("withdrawal policy evaluation", () => {
-  it("keeps an ordinary withdrawal on the fast path under the safe default", () => {
+  it("applies the mandatory one-approval floor under the safe default", () => {
     const evaluation = evaluateWithdrawalPolicy(DEFAULT_WITHDRAWAL_POLICY, 5000);
     expect(evaluation.allowed).toBe(true);
     expect(evaluation.highValue).toBe(false);
-    expect(evaluation.requiredApprovals).toBe(0);
-    expect(evaluation.requiresIndependentPayment).toBe(false);
+    expect(evaluation.requiredApprovals).toBe(1);
+    expect(evaluation.requiresIndependentPayment).toBe(true);
+    expect(evaluation.requireStepUp).toBe(true);
   });
 
   it("rejects amounts below the configured minimum", () => {
@@ -78,7 +79,7 @@ describe("withdrawal policy evaluation", () => {
     expect(evaluation.reason).toMatch(/maximum/i);
   });
 
-  it("flags a high-value withdrawal and requires configured approvals", () => {
+  it("keeps the one-approval floor even when the legacy row says two", () => {
     const evaluation = evaluateWithdrawalPolicy(
       {
         ...DEFAULT_WITHDRAWAL_POLICY,
@@ -91,20 +92,21 @@ describe("withdrawal policy evaluation", () => {
     );
     expect(evaluation.allowed).toBe(true);
     expect(evaluation.highValue).toBe(true);
-    expect(evaluation.requiredApprovals).toBe(2);
+    expect(evaluation.requiredApprovals).toBe(1);
     expect(evaluation.requiresIndependentPayment).toBe(true);
   });
 
-  it("does not require approval for a high value when the policy says no", () => {
+  it("never lets a legacy row remove approval for a high value", () => {
     const evaluation = evaluateWithdrawalPolicy(
       {
         ...DEFAULT_WITHDRAWAL_POLICY,
         highValueThresholdPesewa: 10000,
         highValueRequiresApproval: false,
+        requiredApprovals: 0,
       },
       20000
     );
     expect(evaluation.highValue).toBe(true);
-    expect(evaluation.requiredApprovals).toBe(0);
+    expect(evaluation.requiredApprovals).toBe(1);
   });
 });
