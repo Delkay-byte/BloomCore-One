@@ -17,6 +17,7 @@ connection secrets.
 | PR #78 | OPEN, base `feat/maacash-enterprise-controls-phase0-phase1`, head `81ca73b`, MERGEABLE, no review decision |
 | PR #77 | OPEN, head `87890fb7850eb6d816209ddbc0c0a53a0e10b323` |
 | CI on `81ca73b` | run `46508271446`, six jobs, all pass (CodeQL, dependency review, mobile/offline-shell, PostgreSQL rehearsal, SQLite generate/lint/typecheck/test/build, secret scan) |
+| CI on final head `8f726e0` | run `46527891876`, six jobs, all pass (CodeQL 2m34s, dependency review 1m09s, mobile/offline-shell 5m03s, PostgreSQL rehearsal 2m23s, SQLite generate/lint/typecheck/test/build 9m57s, secret scan 0m13s) |
 | Working tree | no tracked modifications; untracked temporary artefacts and two new owner documents |
 
 The previous report's head `171d329` was no longer the branch tip: a
