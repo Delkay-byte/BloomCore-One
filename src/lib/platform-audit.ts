@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 
 /**
@@ -37,6 +38,11 @@ export const PLATFORM_AUDIT_ACTIONS = {
   TENANT_ADMIN_PROVISIONED: "tenant.admin_provisioned",
   TENANT_ADMIN_RECOVERY_INITIATED: "tenant.admin_recovery_initiated",
   TENANT_ONBOARDING_UPDATED: "tenant.onboarding_updated",
+  // Subscription payments and entitlements.
+  SUBSCRIPTION_MANUAL_PAYMENT_RECORDED: "subscription.manual_payment_recorded",
+  SUBSCRIPTION_ACTIVATED: "subscription.activated",
+  SUBSCRIPTION_ENTITLEMENT_OVERRIDE_GRANTED: "subscription.entitlement_override_granted",
+  SUBSCRIPTION_PENDING_CANCELLED: "subscription.pending_payment_cancelled",
 } as const;
 
 export type PlatformAuditAction =
@@ -62,7 +68,20 @@ export interface PlatformAuditParams {
  * tenant still needs to be suspended even if the log write fails), so errors
  * are caught and reported to stderr rather than thrown.
  */
-export async function createPlatformAuditLog({
+export interface PlatformAuditRow {
+  actorId: string | null;
+  actorEmail: string | null;
+  action: string;
+  tenantId: string | null;
+  tenantCode: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  details: string | null;
+  reason: string | null;
+  ipAddress: string | null;
+}
+
+function auditRow({
   actorId,
   actorEmail,
   action,
@@ -73,25 +92,57 @@ export async function createPlatformAuditLog({
   details,
   reason,
   ipAddress,
-}: PlatformAuditParams): Promise<void> {
+}: PlatformAuditParams): PlatformAuditRow {
+  return {
+    actorId: actorId ?? null,
+    actorEmail: actorEmail ?? null,
+    action,
+    tenantId: tenantId ?? null,
+    tenantCode: tenantCode ?? null,
+    entityType: entityType ?? null,
+    entityId: entityId ?? null,
+    details: details ? JSON.stringify(details) : null,
+    reason: reason ?? null,
+    ipAddress: ipAddress ?? null,
+  };
+}
+
+/**
+ * Write a platform audit event (best effort).
+ *
+ * Audit failure must never break the operation it describes (a suspended
+ * tenant still needs to be suspended even if the log write fails), so errors
+ * are caught and reported to stderr rather than thrown.
+ *
+ * Financial acts must NOT use this function: see
+ * `createPlatformAuditLogInTransaction`, which refuses to let the business
+ * change commit without its evidence.
+ */
+export async function createPlatformAuditLog(params: PlatformAuditParams): Promise<void> {
   try {
-    await db.platformAuditLog.create({
-      data: {
-        actorId: actorId ?? null,
-        actorEmail: actorEmail ?? null,
-        action,
-        tenantId: tenantId ?? null,
-        tenantCode: tenantCode ?? null,
-        entityType: entityType ?? null,
-        entityId: entityId ?? null,
-        details: details ? JSON.stringify(details) : null,
-        reason: reason ?? null,
-        ipAddress: ipAddress ?? null,
-      },
-    });
+    await db.platformAuditLog.create({ data: auditRow(params) });
   } catch (error) {
-    console.error("[PLATFORM] Audit log failed:", action, error);
+    console.error("[PLATFORM] Audit log failed:", params.action, error);
   }
+}
+
+/**
+ * Write a platform audit event that the caller requires to be durable.
+ *
+ * This variant deliberately does not catch: it runs inside the caller's
+ * database transaction, so a failed audit write rolls the business change back
+ * instead of leaving an entitlement, a payment record or an exception with no
+ * evidence behind it. Used for manual subscription payments, the activation
+ * they grant, and the tenant entitlement exception they authorise.
+ *
+ * Isolation is unchanged: events still land in PlatformAuditLog, never in the
+ * tenant AuditLog table.
+ */
+export async function createPlatformAuditLogInTransaction(
+  tx: Pick<Prisma.TransactionClient, "platformAuditLog">,
+  params: PlatformAuditParams
+): Promise<void> {
+  await tx.platformAuditLog.create({ data: auditRow(params) });
 }
 
 /** Read platform audit history, newest first, with server-side pagination. */

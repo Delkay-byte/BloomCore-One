@@ -1232,10 +1232,28 @@ export default function BillingClient({
               <tbody className="divide-y divide-slate-100">
                 {overview.history.map((row) => (
                   <tr key={row.id}>
-                    <td className="py-2 pr-4 text-slate-700">{date(row.paidAt ?? row.createdAt)}</td>
+                    <td className="py-2 pr-4 text-slate-700">
+                      {row.paymentDateUnknown ? (
+                        <span>
+                          Date not recorded
+                          {row.recordedAt && (
+                            <span className="ml-1 block text-xs text-slate-500">
+                              recorded {date(row.recordedAt)}
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        date(row.paidAt ?? row.recordedAt ?? row.createdAt)
+                      )}
+                    </td>
                     <td className="py-2 pr-4 text-slate-900">
                       {row.planName}
                       {row.foundingApplied && <span className="ml-2 text-xs text-amber-700">Founding</span>}
+                      {row.paymentSource === "manual" && (
+                        <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
+                          Manual / offline
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 pr-4 text-slate-900">{money(row.amount, row.currency)}</td>
                     <td className="py-2 pr-4 text-slate-700">{row.status}</td>
@@ -1248,7 +1266,7 @@ export default function BillingClient({
                           View
                         </Link>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-400">{row.paymentSource === "manual" ? "None" : "—"}</span>
                       )}
                     </td>
                   </tr>

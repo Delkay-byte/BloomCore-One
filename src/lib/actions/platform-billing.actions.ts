@@ -52,7 +52,16 @@ export interface PlatformBillingOverview {
     plan: string;
     amount: number;
     status: string;
+    /** Provider-confirmed date, when one exists. Never a guessed date. */
     paidAt: string | null;
+    /** paystack | manual */
+    paymentSource: string;
+    /** True when the historical payment date could not be established. */
+    paymentDateUnknown: boolean;
+    /** Actual operator-recording timestamp for a manual payment. */
+    recordedAt: string | null;
+    method: string | null;
+    confirmedByEmail: string | null;
   }>;
 }
 
@@ -67,6 +76,15 @@ export async function getPlatformBillingOverview(): Promise<PlatformBillingOverv
     include: {
       plan: { select: { name: true, billingInterval: true } },
       tenant: { select: { name: true, code: true } },
+      manualPayment: {
+        select: {
+          status: true,
+          method: true,
+          recordedAt: true,
+          paymentDateUnknown: true,
+          confirmedByEmail: true,
+        },
+      },
     },
   });
 
@@ -80,7 +98,11 @@ export async function getPlatformBillingOverview(): Promise<PlatformBillingOverv
 
   for (const row of subscriptions) {
     const amount = Number(row.amount);
-    if (row.paidAt && row.status !== "refunded") collectedCash += amount;
+    // Cash is recognised when it is confirmed. A manual payment whose
+    // historical date is unknown still counts from its recording time; it is
+    // never presented as if it had a verified provider timestamp.
+    const confirmedManual = row.manualPayment?.status === "confirmed";
+    if ((row.paidAt || confirmedManual) && row.status !== "refunded") collectedCash += amount;
     if (row.status === "active") {
       counts.active += 1;
       if (row.plan.billingInterval === "year") annualContracted += amount;
@@ -152,7 +174,7 @@ export async function getPlatformBillingOverview(): Promise<PlatformBillingOverv
     },
     zeli: { period, requests: usage._sum.requests ?? 0, tenants: usage._count.tenantId },
     payments: subscriptions
-      .filter((row) => ["active", "refunded", "failed"].includes(row.status))
+      .filter((row) => ["active", "refunded", "failed", "superseded"].includes(row.status))
       .slice(0, 20)
       .map((row) => ({
         tenant: row.tenant.name,
@@ -161,6 +183,11 @@ export async function getPlatformBillingOverview(): Promise<PlatformBillingOverv
         amount: Number(row.amount),
         status: row.status,
         paidAt: row.paidAt?.toISOString() ?? null,
+        paymentSource: row.paymentSource,
+        paymentDateUnknown: row.manualPayment?.paymentDateUnknown ?? false,
+        recordedAt: row.manualPayment?.recordedAt?.toISOString() ?? null,
+        method: row.manualPayment?.method ?? null,
+        confirmedByEmail: row.manualPayment?.confirmedByEmail ?? null,
       })),
   };
 }

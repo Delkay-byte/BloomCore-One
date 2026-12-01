@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requirePlatformPage } from "@/lib/platform-auth";
 import { getTenantDetail } from "@/lib/actions/platform.actions";
+import { getTenantSubscriptionSnapshot } from "@/lib/actions/platform-manual-payments.actions";
+import { confirmationBasisLabel, manualPaymentMethodLabel } from "@/lib/billing/manual-payments";
 import { formatDateTime } from "@/lib/utils";
+import CancelPendingPayment from "./CancelPendingPayment";
 import TenantManagement from "./TenantManagement";
 import { moduleBadge, onboardingLabel, tenantStatusBadge } from "../../../tenant-ui";
 
@@ -17,6 +20,7 @@ export default async function PlatformTenantDetailPage({
   const { id } = await params;
   const detail = await getTenantDetail(id);
   if (!detail) notFound();
+  const subscription = await getTenantSubscriptionSnapshot(id);
 
   const { tenant, primaryAdmin, aggregates, audit } = detail;
 
@@ -115,6 +119,121 @@ export default async function PlatformTenantDetailPage({
             {aggregates.lastSubmittedAt ? formatDateTime(aggregates.lastSubmittedAt) : "none yet"}
           </p>
         )}
+      </div>
+
+      {/* Commercial subscription — payment source and term are always explicit */}
+      <div className="card bg-white">
+        <h2 className="font-semibold text-slate-900 mb-4">Package and payments</h2>
+        {subscription.subscriptions.length === 0 ? (
+          <p className="text-sm text-slate-600">No subscription or payment has ever been recorded for this business.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100 text-sm">
+            {subscription.subscriptions.map((row) => {
+              const live = row.status === "active";
+              const pending = row.status === "pending" || row.status === "pending_payment";
+              return (
+                <li key={row.id} className="py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <span className="font-medium text-slate-900">{row.planName}</span>
+                      <span className="ml-2 text-xs text-slate-500">
+                        {row.billingTerm} · GH₵{row.amount.toLocaleString("en-GH")}
+                      </span>
+                      <span
+                        className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                          live
+                            ? "bg-emerald-100 text-emerald-900"
+                            : pending
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {row.status}
+                      </span>
+                    </span>
+                    <span className="text-xs text-slate-600">
+                      {row.periodStart ? formatDateTime(row.periodStart) : "—"} →{" "}
+                      {row.periodEnd ? formatDateTime(row.periodEnd) : "—"}
+                    </span>
+                  </div>
+                  {row.paymentSource === "manual" && row.manual ? (
+                    <div className="mt-1 space-y-1 text-xs text-slate-600">
+                      <p>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">Manual / offline</span>
+                        {" · "}
+                        {confirmationBasisLabel(row.manual.confirmationBasis)}
+                        {" · "}
+                        {manualPaymentMethodLabel(row.manual.method)}
+                      </p>
+                      <p>
+                        {row.manual.paymentDateUnknown
+                          ? "Payment date not recorded"
+                          : `Payment date ${formatDateTime(row.paidAt ?? "")}`}
+                        {" · "}
+                        Recorded {formatDateTime(row.manual.recordedAt)}
+                      </p>
+                      <p>
+                        Reference:{" "}
+                        {row.manual.referenceUnavailable ? "not supplied" : row.manual.reference ?? "—"}
+                        {" · "}
+                        Confirmed by {row.manual.confirmedByEmail}
+                      </p>
+                      <p className="text-slate-500">Reason: {row.manual.reason}</p>
+                      {pending && (
+                        <CancelPendingPayment
+                          subscriptionId={row.id}
+                          tenantCode={tenant.code}
+                          planName={row.planName}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-600">
+                      Paystack payment · reference {row.status === "pending" || row.status === "pending_payment" ? "issued" : "verifiable"}
+                      {row.paidAt ? ` · paid ${formatDateTime(row.paidAt)}` : ""}
+                      {pending && (
+                        <span className="mt-1 block">
+                          <CancelPendingPayment
+                            subscriptionId={row.id}
+                            tenantCode={tenant.code}
+                            planName={row.planName}
+                          />
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <h3 className="text-sm font-semibold text-slate-900">Tenant-specific entitlement exceptions</h3>
+          {subscription.overrides.length === 0 ? (
+            <p className="mt-1 text-xs text-slate-600">
+              None. The published package limits apply to this business.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2 text-xs text-slate-700">
+              {subscription.overrides.map((row) => (
+                <li key={row.id} className="rounded-lg border border-amber-200 bg-amber-50 p-2">
+                  <p>
+                    <strong>
+                      {row.feature} allowance {row.grantedLimit}
+                    </strong>{" "}
+                    (package limit {row.baseLimit}) · {row.status} to {formatDateTime(row.effectiveTo)}
+                  </p>
+                  <p className="text-amber-900">
+                    {row.scope ? `${row.scope} · ` : ""}
+                    {row.reason}
+                  </p>
+                  <p className="text-slate-600">Approved by {row.approvedByEmail}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
 
       <TenantManagement

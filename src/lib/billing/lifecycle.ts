@@ -102,6 +102,8 @@ export interface LifecycleResult {
   graced: number;
   suspended: number;
   reactivated: number;
+  /** Time-bound tenant entitlement exceptions that reached their end. */
+  exceptionsExpired: number;
 }
 
 /**
@@ -109,7 +111,22 @@ export interface LifecycleResult {
  * is conditional on the previous state, so a concurrent run cannot double-apply.
  */
 export async function runBillingLifecycle(now: Date = new Date()): Promise<LifecycleResult> {
-  const result: LifecycleResult = { reminded: 0, graced: 0, suspended: 0, reactivated: 0 };
+  const result: LifecycleResult = {
+    reminded: 0,
+    graced: 0,
+    suspended: 0,
+    reactivated: 0,
+    exceptionsExpired: 0,
+  };
+
+  // 0. A tenant-specific entitlement exception ends with the term it was
+  // granted for. The limit guard always re-checks effectiveTo, so an exception
+  // is never honoured past its end even if this sweep has not run yet.
+  const expiredExceptions = await db.subscriptionEntitlementOverride.updateMany({
+    where: { status: "active", effectiveTo: { lte: now } },
+    data: { status: "expired" },
+  });
+  result.exceptionsExpired = expiredExceptions.count;
 
   // 1. Renewal reminders before expiry (7, 3, 1 days).
   const upcoming = await db.zeliSubscription.findMany({
