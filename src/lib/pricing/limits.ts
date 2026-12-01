@@ -38,18 +38,6 @@ export async function packageLimitFor(
   pendingPayment?: boolean;
   override?: EntitlementOverrideView | null;
 }> {
-  const awaitingPayment = await db.zeliSubscription.findFirst({
-    where: { tenantId, status: { in: ["pending_payment", "pending"] } },
-    select: { id: true },
-  });
-  if (awaitingPayment) {
-    const current =
-      kind === "locations"
-        ? await db.location.count({ where: { tenantId, status: "active" } })
-        : await db.user.count({ where: { tenantId, role: "worker", status: "active" } });
-    return { limit: null, current, suspended: false, pendingPayment: true };
-  }
-
   const subscription = await db.zeliSubscription.findFirst({
     where: { tenantId, status: { in: ["active", "grace_period", "suspended"] } },
     orderBy: { createdAt: "desc" },
@@ -59,6 +47,24 @@ export async function packageLimitFor(
       plan: { select: { locationLimit: true, staffLimit: true } },
     },
   });
+
+  // A pending checkout only blocks a business that has no usable package. Once
+  // a live period exists (a manual activation, or a later verified payment) a
+  // leftover pending attempt must not keep the business in "payment required":
+  // that is the same precedence resolveSubscriptionAccess already applies.
+  const awaitingPayment = subscription
+    ? null
+    : await db.zeliSubscription.findFirst({
+        where: { tenantId, status: { in: ["pending_payment", "pending"] } },
+        select: { id: true },
+      });
+  if (awaitingPayment) {
+    const current =
+      kind === "locations"
+        ? await db.location.count({ where: { tenantId, status: "active" } })
+        : await db.user.count({ where: { tenantId, role: "worker", status: "active" } });
+    return { limit: null, current, suspended: false, pendingPayment: true };
+  }
 
   const [current, suspended] = await Promise.all([
     kind === "locations"

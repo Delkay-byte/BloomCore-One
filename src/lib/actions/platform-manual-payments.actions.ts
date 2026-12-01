@@ -4,7 +4,11 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requirePlatformPage } from "@/lib/platform-auth";
-import { createPlatformAuditLog, PLATFORM_AUDIT_ACTIONS } from "@/lib/platform-audit";
+import {
+  createPlatformAuditLog,
+  createPlatformAuditLogInTransaction,
+  PLATFORM_AUDIT_ACTIONS,
+} from "@/lib/platform-audit";
 import { consumeRateLimit } from "@/lib/security/rate-limit";
 import { RATE_LIMITS } from "@/lib/security/config";
 import {
@@ -244,6 +248,16 @@ export async function recordManualSubscriptionPaymentAction(raw: {
 
   try {
     const result = await db.$transaction(async (tx) => {
+      // Serialise manual activations per business. Without this, two operators
+      // (or a double submission carrying different request ids) both read "no
+      // live period" under READ COMMITTED and commit overlapping active
+      // periods. The lock is transaction-scoped, so it is released on commit or
+      // rollback and can never leak; the checks below are then re-read against
+      // the winner's committed state. SQLite serialises writers itself.
+      if (billingDatabaseIsPostgres()) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`maacash:manual-payment:${tenant.id}`}))`;
+      }
+
       const live = await tx.zeliSubscription.findFirst({
         where: {
           tenantId: tenant.id,
@@ -410,12 +424,16 @@ export async function recordManualSubscriptionPaymentAction(raw: {
       const existingEntitlement = await tx.zeliEntitlement.findUnique({
         where: { tenantId_featureKey: { tenantId: tenant.id, featureKey: "zeli_analytics" } },
       });
-      const keepManual =
-        existingEntitlement?.status === "active" &&
-        existingEntitlement.source === "manual" &&
-        existingEntitlement.expiresAt &&
-        existingEntitlement.expiresAt.getTime() > periodEnd.getTime();
-      const finalExpiry = keepManual ? existingEntitlement!.expiresAt! : periodEnd;
+      // Never shorten an entitlement another valid grant already carries
+      // further: the later expiry wins, whatever its source. This is what stops
+      // a short manual renewal from cutting off a longer paid period.
+      const existingExpiry =
+        existingEntitlement?.status === "active" ? existingEntitlement.expiresAt : null;
+      const keepExisting = Boolean(
+        existingExpiry && existingExpiry.getTime() > periodEnd.getTime()
+      );
+      const finalExpiry = keepExisting ? existingExpiry! : periodEnd;
+      const finalSource = keepExisting ? existingEntitlement!.source : "subscription";
 
       await tx.zeliEntitlement.upsert({
         where: { tenantId_featureKey: { tenantId: tenant.id, featureKey: "zeli_analytics" } },
@@ -430,7 +448,7 @@ export async function recordManualSubscriptionPaymentAction(raw: {
         },
         update: {
           status: "active",
-          source: keepManual ? "manual" : "subscription",
+          source: finalSource,
           reason: `Manual subscription payment ${plan.code} (${providerReference})`,
           expiresAt: finalExpiry,
           suspendedAt: null,
@@ -438,6 +456,69 @@ export async function recordManualSubscriptionPaymentAction(raw: {
           revokedById: null,
         },
       });
+
+      // Durable evidence. These writes are inside the transaction on purpose:
+      // if the audit store cannot accept them, the payment record, the
+      // activated period and the exception are rolled back together, so a
+      // successful activation can never exist without its audit trail.
+      const auditBase = {
+        actorId: session.adminId,
+        actorEmail: session.email,
+        tenantId: tenant.id,
+        tenantCode: tenant.code,
+      };
+      await createPlatformAuditLogInTransaction(tx, {
+        ...auditBase,
+        action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_MANUAL_PAYMENT_RECORDED,
+        entityType: "manual_subscription_payment",
+        entityId: manualPaymentId,
+        details: {
+          subscriptionId: created.id,
+          planCode: plan.code,
+          billingTerm,
+          amount,
+          currency,
+          method: input.method,
+          paymentDateUnknown: input.paymentDateUnknown,
+          paidAt: input.paidAt ? input.paidAt.toISOString() : null,
+          referenceUnavailable: input.referenceUnavailable,
+          reference: input.reference,
+          confirmationBasis: input.confirmationBasis,
+          periodStart: periodStart.toISOString(),
+          periodEnd: periodEnd.toISOString(),
+        },
+        reason: input.reason,
+      });
+      await createPlatformAuditLogInTransaction(tx, {
+        ...auditBase,
+        action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ACTIVATED,
+        entityType: "zeli_subscription",
+        entityId: created.id,
+        details: {
+          planCode: plan.code,
+          billingTerm,
+          source: "manual",
+          periodStart: periodStart.toISOString(),
+          periodEnd: periodEnd.toISOString(),
+        },
+        reason: input.reason,
+      });
+      if (requestedOverride) {
+        await createPlatformAuditLogInTransaction(tx, {
+          ...auditBase,
+          action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ENTITLEMENT_OVERRIDE_GRANTED,
+          entityType: "subscription_entitlement_override",
+          entityId: created.id,
+          details: {
+            feature: "locations",
+            baseLimit: plan.locationLimit,
+            grantedLimit: Number(raw.override?.grantedLimit),
+            effectiveFrom: periodStart.toISOString(),
+            effectiveTo: periodEnd.toISOString(),
+          },
+          reason: typeof raw.override?.reason === "string" ? raw.override.reason : null,
+        });
+      }
 
       return {
         subscriptionId: created.id,
@@ -452,68 +533,6 @@ export async function recordManualSubscriptionPaymentAction(raw: {
         billingTerm,
       };
     });
-
-    await createPlatformAuditLog({
-      actorId: session.adminId,
-      actorEmail: session.email,
-      action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_MANUAL_PAYMENT_RECORDED,
-      tenantId: tenant.id,
-      tenantCode: tenant.code,
-      entityType: "manual_subscription_payment",
-      entityId: result.manualPaymentId,
-      details: {
-        subscriptionId: result.subscriptionId,
-        planCode: plan.code,
-        billingTerm,
-        amount: result.amount,
-        currency: result.currency,
-        method: input.method,
-        paymentDateUnknown: input.paymentDateUnknown,
-        paidAt: input.paidAt ? input.paidAt.toISOString() : null,
-        referenceUnavailable: input.referenceUnavailable,
-        reference: input.reference,
-        confirmationBasis: input.confirmationBasis,
-        periodStart: result.periodStart.toISOString(),
-        periodEnd: result.periodEnd.toISOString(),
-      },
-      reason: input.reason,
-    });
-    await createPlatformAuditLog({
-      actorId: session.adminId,
-      actorEmail: session.email,
-      action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ACTIVATED,
-      tenantId: tenant.id,
-      tenantCode: tenant.code,
-      entityType: "zeli_subscription",
-      entityId: result.subscriptionId,
-      details: {
-        planCode: plan.code,
-        billingTerm,
-        source: "manual",
-        periodStart: result.periodStart.toISOString(),
-        periodEnd: result.periodEnd.toISOString(),
-      },
-      reason: input.reason,
-    });
-    if (result.overrideGranted) {
-      await createPlatformAuditLog({
-        actorId: session.adminId,
-        actorEmail: session.email,
-        action: PLATFORM_AUDIT_ACTIONS.SUBSCRIPTION_ENTITLEMENT_OVERRIDE_GRANTED,
-        tenantId: tenant.id,
-        tenantCode: tenant.code,
-        entityType: "subscription_entitlement_override",
-        entityId: result.subscriptionId,
-        details: {
-          feature: "locations",
-          baseLimit: plan.locationLimit,
-          grantedLimit: Number(raw.override?.grantedLimit),
-          effectiveFrom: result.periodStart.toISOString(),
-          effectiveTo: result.periodEnd.toISOString(),
-        },
-        reason: typeof raw.override?.reason === "string" ? raw.override.reason : null,
-      });
-    }
 
     revalidatePath("/platform/billing");
     revalidatePath(`/platform/tenants/${tenant.id}`);
@@ -544,6 +563,16 @@ export async function recordManualSubscriptionPaymentAction(raw: {
 }
 
 class ManualPaymentError extends Error {}
+
+/**
+ * True when the billing database is PostgreSQL. The advisory lock that
+ * serialises manual activations only exists there; SQLite (development and the
+ * unit suite) already serialises writers, so no equivalent is needed.
+ */
+function billingDatabaseIsPostgres(): boolean {
+  const url = process.env.DATABASE_URL ?? process.env.PG_DATABASE_URL ?? "";
+  return /^postgres(ql)?:\/\//i.test(url);
+}
 
 function normalizedMessage(code: string | undefined): string {
   switch (code) {

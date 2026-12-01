@@ -78,7 +78,17 @@ function baseInput(tenant: { id: string; code: string }, planCode: string) {
 
 beforeEach(async () => {
   await cleanDatabase();
-  session.current = { adminId: "platform-admin-test", email: "owner@test.local", fullName: "Owner" };
+  // A real platform administrator row: PlatformAuditLog.actorId is a foreign
+  // key, and durable audit evidence is only meaningful when it names an
+  // operator that actually exists.
+  const admin = await prisma.platformSuperAdmin.create({
+    data: {
+      email: "owner@test.local",
+      fullName: "Platform Owner",
+      passwordHash: "not-used-by-these-tests",
+    },
+  });
+  session.current = { adminId: admin.id, email: admin.email, fullName: admin.fullName };
 });
 
 describe("manual payment period arithmetic", () => {
@@ -307,6 +317,145 @@ describe("tenant-specific location exception", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/exception/i);
+  });
+});
+
+describe("manual activation audit durability", () => {
+  it("writes the payment, activation and exception evidence inside the activation", async () => {
+    const tenant = await seedTenant({ locations: 6 });
+    const plan = await annualBusinessPlan();
+
+    const result = await recordManualSubscriptionPaymentAction({
+      ...baseInput(tenant, plan.code),
+      override: {
+        grant: true,
+        grantedLimit: 6,
+        reason: "Platform owner approved six locations for the annual Business term.",
+      },
+    });
+    expect(result.ok).toBe(true);
+
+    const events = await prisma.platformAuditLog.findMany({
+      where: { tenantId: tenant.id },
+      select: { action: true, entityType: true },
+    });
+    expect(events.map((event) => event.action).sort()).toEqual([
+      "subscription.activated",
+      "subscription.entitlement_override_granted",
+      "subscription.manual_payment_recorded",
+    ]);
+  });
+
+  it("rolls the whole activation back when its audit evidence cannot be stored", async () => {
+    const tenant = await seedTenant();
+    const plan = await annualBusinessPlan();
+
+    // An operator id with no PlatformSuperAdmin row makes the in-transaction
+    // audit insert violate its foreign key: exactly the failure mode where the
+    // old code committed the entitlement and silently lost the evidence.
+    session.current = {
+      adminId: "no-such-platform-admin",
+      email: "owner@test.local",
+      fullName: "Owner",
+    };
+
+    const result = await recordManualSubscriptionPaymentAction(baseInput(tenant, plan.code));
+    expect(result.ok).toBe(false);
+
+    expect(await prisma.manualSubscriptionPayment.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await prisma.zeliSubscription.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await prisma.zeliEntitlement.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await prisma.platformAuditLog.count({ where: { tenantId: tenant.id } })).toBe(0);
+  });
+});
+
+describe("manual activation against existing periods", () => {
+  it("is not blocked by a stale pending checkout once the package is active", async () => {
+    const tenant = await seedTenant({ locations: 2 });
+    const plan = await annualBusinessPlan();
+    await prisma.zeliSubscription.create({
+      data: {
+        tenantId: tenant.id,
+        planId: plan.id,
+        status: "pending_payment",
+        provider: "paystack",
+        providerReference: `pending-${Math.random().toString(36).slice(2)}`,
+        amount: 1825,
+        billingTerm: "annual",
+        pendingKey: `pending-key-${Math.random().toString(36).slice(2)}`,
+      },
+    });
+
+    const result = await recordManualSubscriptionPaymentAction(baseInput(tenant, plan.code));
+    expect(result.ok).toBe(true);
+
+    // The leftover checkout must not keep the business in "payment required".
+    const access = await resolveSubscriptionAccess(tenant.id);
+    expect(access.reason).toBe("active");
+    const limit = await checkPackageLimit(tenant.id, "locations");
+    expect(limit.reason).not.toBe("payment_required");
+    expect(limit.allowed).toBe(true);
+  });
+
+  it("does not shorten an entitlement another valid grant already extends further", async () => {
+    const tenant = await seedTenant();
+    const plan = await annualBusinessPlan();
+    const laterExpiry = new Date(Date.now() + 3 * 365 * 24 * 60 * 60 * 1000);
+    await prisma.zeliEntitlement.create({
+      data: {
+        tenantId: tenant.id,
+        featureKey: "zeli_analytics",
+        status: "active",
+        source: "subscription",
+        reason: "A longer provider-confirmed period already covers this business.",
+        startsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+        expiresAt: laterExpiry,
+      },
+    });
+
+    const result = await recordManualSubscriptionPaymentAction(baseInput(tenant, plan.code));
+    expect(result.ok).toBe(true);
+
+    const entitlement = await prisma.zeliEntitlement.findUniqueOrThrow({
+      where: { tenantId_featureKey: { tenantId: tenant.id, featureKey: "zeli_analytics" } },
+    });
+    expect(entitlement.expiresAt?.getTime()).toBe(laterExpiry.getTime());
+  });
+
+  it("never shortens a live paid subscription with the same package", async () => {
+    const tenant = await seedTenant();
+    const plan = await annualBusinessPlan();
+    const liveEnd = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    const live = await prisma.zeliSubscription.create({
+      data: {
+        tenantId: tenant.id,
+        planId: plan.id,
+        status: "active",
+        provider: "paystack",
+        providerReference: `ZELI-${Math.random().toString(36).slice(2)}`,
+        amount: 1825,
+        billingTerm: "annual",
+        periodStart: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+        periodEnd: liveEnd,
+        paidAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+        periodGranted: true,
+      },
+    });
+
+    // A renewal for the same package extends from the live period end instead
+    // of replacing it, so no paid day is lost and no day is granted twice.
+    const result = await recordManualSubscriptionPaymentAction(baseInput(tenant, plan.code));
+    expect(result.ok).toBe(true);
+
+    const renewed = await prisma.zeliSubscription.findUniqueOrThrow({
+      where: { id: result.subscriptionId! },
+    });
+    expect(renewed.periodStart!.getTime()).toBe(liveEnd.getTime());
+    expect(renewed.periodEnd!.getTime()).toBe(addBillingInterval(liveEnd, "year").getTime());
+
+    const retired = await prisma.zeliSubscription.findUniqueOrThrow({ where: { id: live.id } });
+    expect(retired.status).toBe("superseded");
+    expect(retired.periodEnd!.getTime()).toBe(liveEnd.getTime());
   });
 });
 

@@ -72,23 +72,43 @@ exception is tenant-scoped and never edits the global package:
   and existing locations remain readable. Only creating a further location is
   blocked once the allowance is used up.
 
-## Release steps
+## Release steps (migration first)
 
-1. Merge the reviewed PR to `main` (Render autoDeploy).
-2. **Before** the web service starts the new build, apply the schema change with
-   the production `DIRECT_URL` from the Render dashboard:
+**Invariant: the PostgreSQL migration must be successfully applied before the
+new code begins serving production traffic.** The new build reads
+`ZeliSubscription.paymentSource`; on a database without the column the platform
+billing page, the tenant billing page and the payment views can fail. The build
+itself never migrates, so the order below is mandatory.
+
+1. **Gate.** Confirm the exact reviewed head is green on every required check,
+   that a recent restorable production backup exists, and that the production
+   migration state is known with no unexpected pending migration.
+2. **Migrate first, on the old build.** Apply the schema change to production
+   while the previous build is still serving, using the production `DIRECT_URL`
+   from the Render dashboard:
 
    ```
    npx prisma migrate deploy --config prisma.pg.config.ts
    ```
 
-   The build itself never migrates. Applying the code before the migration makes
-   any query that selects `ZeliSubscription.paymentSource` fail, so the migration
-   is ordered first, exactly like every earlier platform release.
-3. Verify: `npx prisma migrate status --config prisma.pg.config.ts` lists
-   `20270113_manual_subscription_payments` as applied.
-4. Smoke test: Platform console → Billing renders, the manual payment form opens,
-   and a dry read of a tenant page still shows its package card.
+3. **Verify before merging anything.**
+
+   ```
+   npx prisma migrate status --config prisma.pg.config.ts
+   ```
+
+   `20270113_manual_subscription_payments` must be listed as applied. Confirm the
+   new column, both tables, their indexes and foreign keys, and that existing
+   subscription/payment rows are unchanged.
+4. **Merge last.** Merge the reviewed PR to `main`; Render autoDeploy then builds
+   and activates the new code. A deploy must never be the step that applies the
+   schema.
+5. **Smoke test** the live application: Platform console → Billing renders, the
+   manual payment form opens, and a tenant page still shows its package card.
+
+The migration directory is future-dated by design: `20270113_...` sorts after
+`20270112_platform_password_recovery`, which is the ordering the release
+depends on. Do not rename it, before or after it is applied.
 
 The migration is additive only: one column with a default plus two new tables and
 their indexes/foreign keys. No existing row is updated or removed, so a rollback
