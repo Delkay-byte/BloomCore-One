@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { verifyMfaLoginAction } from "@/lib/security/mfa.actions";
 import Notice from "@/components/ui/Notice";
@@ -18,6 +18,11 @@ export default function MfaVerifyForm() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [challenge, setChallenge] = useState("");
+  // A code is single-use per TOTP time step. Without a synchronous guard a
+  // duplicate submit (double click, or Enter twice) reaches the server after
+  // the first has already succeeded and is answered with a replay rejection,
+  // which used to surface as "Invalid verification code" after a valid login.
+  const submitting = useRef(false);
 
   useEffect(() => {
     const token = getMfaChallenge();
@@ -29,6 +34,8 @@ export default function MfaVerifyForm() {
   }, [router]);
 
   async function handleSubmit(formData: FormData) {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     setError("");
     try {
@@ -58,6 +65,7 @@ export default function MfaVerifyForm() {
       if (isRedirectError(err)) throw err;
       setError("Verification failed. Please try again.");
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
