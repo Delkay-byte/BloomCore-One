@@ -41,6 +41,7 @@ SHA.
 ## Verification
 
 Targeted tests: 11 passed. Typecheck passed. Lint: 0 errors. Build passed.
+Draft E2E suite: 7 passed, including resume in a fresh browser context.
 Full suite: 2215–2216 of 2220 tests passed; 4–5 unrelated flaky timeout or
 cross-tab coordination failures remain. Each failing file passed in isolation,
 including on the untouched base commit. The draft-specific tests passed in

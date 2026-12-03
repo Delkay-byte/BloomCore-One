@@ -82,3 +82,13 @@ gate is green.
 Playwright coverage: `e2e/maacash-draft-persistence.spec.ts` gains a fresh
 browser-context resume test so the form is rebuilt from the database with no
 local draft present.
+
+```
+node scripts/prepare-e2e.mjs
+E2E_BASE_URL=http://localhost:3107 npx playwright test e2e/maacash-draft-persistence.spec.ts --workers=1
+7 passed (1.8m)
+```
+
+All seven draft scenarios passed, including the new fresh-context case. The
+suite was run against the isolated local app on port 3107; port 3100 was already
+held by an unrelated project's server. This is local E2E evidence, not live QA.
