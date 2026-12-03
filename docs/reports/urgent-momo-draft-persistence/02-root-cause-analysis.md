@@ -47,8 +47,10 @@ recovered from the database. No data was invented for them.
 
 All inspected GitHub deployment statuses for `main - maacash` are `failure`, and
 the health endpoint exposes no commit. If the live service is serving an older
-build, pre-PR-#25 code may still be active on production. This must be resolved
-by the owner with Render deploy records before a deployment result is claimed.
+build, pre-PR-#25 code may still be active on production. The live static bundle
+does not match a local build of `47b42223` (see `01-live-baseline-and-reproduction.md`),
+which supports the stale-build hypothesis. This must be resolved by the owner
+with Render deploy records before a deployment result is claimed.
 
 ## Cause classification
 

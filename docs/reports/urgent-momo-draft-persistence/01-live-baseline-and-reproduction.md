@@ -22,6 +22,19 @@ intentionally carries no commit SHA (`src/app/api/health/route.ts`). The exact
 commit currently serving agents is therefore **unverified**. This is recorded
 as a blocker, not claimed as a successful deployment.
 
+A static chunk comparison strengthens the concern:
+
+| Source | `webpack-*.js` | `platform/login/page-*.js` |
+| --- | --- | --- |
+| Live public origin | `webpack-9f45a1a02c79456f.js` | `page-d7f3851d08db554a.js` |
+| Local build of base `47b42223` | `webpack-7c5ff0f9f3e29d78.js` | `page-c9a9fcbffc30b7d1.js` |
+| Local build with this fix | `webpack-7c5ff0f9f3e29d78.js` | `page-9a70d9b3029a5bc1.js` |
+
+The live static bundle does not match the build of the recorded `main` SHA.
+The live service is likely serving an older build. Environment-driven content
+cannot be fully excluded, so this is strong evidence, not proof. The owner must
+confirm from Render's deploy record.
+
 ## Reproduction path in code
 
 1. Worker opens `/worker/daily/[id]` for a draft `DailyAccount`.
