@@ -202,4 +202,31 @@ test.describe("draft persistence", () => {
     await expect(page.locator('[name="email"]')).toHaveValue("draft.worker@test.local");
     await expect(page.locator('[name="phone"]')).toHaveValue("+233200000777");
   });
+
+  test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {
+    const baseURL = test.info().project.use.baseURL;
+    const first = await browser.newContext({ baseURL });
+    const page = await first.newPage();
+    await loginWorker(page);
+    await openDraft(page);
+    await fillCompleteDraft(page);
+    await page.getByRole("button", { name: "Save as Draft" }).click();
+    await expect(
+      page.getByText(/Draft saved successfully\. Last saved at/).first()
+    ).toBeVisible({ timeout: 30_000 });
+    await first.close();
+
+    // A new browser session has no sessionStorage and no IndexedDB draft for
+    // this account. Only the committed server record can restore the figures.
+    const second = await browser.newContext({ baseURL });
+    const resumed = await second.newPage();
+    await loginWorker(resumed);
+    await openDraft(resumed);
+    await expect(resumed.locator("#opening-cash")).toHaveValue("77.25");
+    await expect(resumed.locator("#opening-float")).toHaveValue("123.5");
+    await expect(resumed.locator("#commission")).toHaveValue("1.75");
+    await expect(resumed.locator("#closing-cash")).toHaveValue("100.5");
+    await expect(resumed.locator("#expense-amount-0")).toHaveValue("5.5");
+    await second.close();
+  });
 });
