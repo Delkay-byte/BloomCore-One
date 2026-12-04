@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDraft, loadDraft, retryPlaintextDraftCleanup, saveDraft } from "@/lib/offline/drafts";
+import { shouldApplyLocalDraft } from "@/lib/draft-restore";
 import type { DraftStatus } from "./useFormDraft";
 
 export interface UseObjectDraftOptions<T> {
@@ -115,14 +116,10 @@ export function useObjectDraft<T>({
       }
       if (cancelled || !mounted.current) return;
 
-      const serverTime = serverUpdatedAt
-        ? new Date(serverUpdatedAt).getTime()
-        : null;
-      const draftTime = draft ? new Date(draft.updatedAt).getTime() : null;
-
-      if (draft?.data && serverTime && draftTime && draftTime < serverTime) {
-        // The server record is newer. Keep the older draft readable but do not
-        // let it overwrite what the user just opened.
+      // The saved server record wins ties. A local draft is only unfinished
+      // work from this device; it must never replace saved figures with an
+      // older or equally old copy.
+      if (draft?.data && !shouldApplyLocalDraft(serverUpdatedAt, draft.updatedAt)) {
         setLastSavedAt(draft.updatedAt);
         setStatus("conflict");
       } else if (draft?.data) {

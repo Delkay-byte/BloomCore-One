@@ -335,6 +335,7 @@ export async function saveDailyAccount(
   });
   const legacy = legacyVarianceColumns(reconciled.difference);
   let persisted = false;
+  let savedUpdatedAt: Date | null = null;
 
   await db.$transaction(async (tx) => {
     // Conditional on the draft still being a draft. A concurrent submit wins
@@ -367,6 +368,13 @@ export async function saveDailyAccount(
     });
     if (updated.count !== 1) return;
     persisted = true;
+    // The committed timestamp is returned to the client so it can reconcile
+    // the saved record instead of trusting a device-local draft copy.
+    const saved = await tx.dailyAccount.findUniqueOrThrow({
+      where: { id: accountId },
+      select: { updatedAt: true },
+    });
+    savedUpdatedAt = saved.updatedAt;
 
     // Expense replacement is scoped to this tenant's account. A ledger-mode
     // day has no Expense rows at all: its expenses live in the transaction
@@ -415,7 +423,10 @@ export async function saveDailyAccount(
   }
 
   revalidatePath(`/worker/daily/${accountId}`);
-  return { success: true };
+  return {
+    success: true,
+    data: { updatedAt: (savedUpdatedAt ?? new Date()).toISOString() },
+  };
 }
 
 /**

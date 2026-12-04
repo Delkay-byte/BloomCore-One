@@ -300,15 +300,20 @@ export default function DailyAccountFormPage() {
         20_000
       );
       if (saved.success) {
-        const savedAt = new Date();
-        setServerSavedAt(savedAt.toISOString());
+        const savedAt =
+          (saved.data as { updatedAt?: string } | undefined)?.updatedAt ??
+          new Date().toISOString();
+        setServerSavedAt(savedAt);
+        // Removing the device copy stops a stale local draft from replacing
+        // saved figures the next time this day is opened. The committed
+        // timestamp is shown to the agent and used by the next server read.
+        await dailyDraft.clearDraft();
         setSuccess(
-          `Draft saved successfully. Last saved at ${savedAt.toLocaleTimeString("en-GB", {
+          `Draft saved successfully. Last saved at ${new Date(savedAt).toLocaleTimeString("en-GB", {
             hour: "2-digit",
             minute: "2-digit",
           })}.`
         );
-        dailyDraft.acknowledgeRestored?.();
       } else {
         setSaveFailed(true);
         setSaveError(saved.error || "");
