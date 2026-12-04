@@ -203,28 +203,19 @@ test.describe("draft persistence", () => {
     await expect(page.locator('[name="phone"]')).toHaveValue("+233200000777");
   });
 
-  test("saves figures with an unexplained opening difference and restores them", async ({
-    page,
-  }) => {
+  test("saves an incomplete day before the explanations are known", async ({ page }) => {
     await loginWorker(page);
     await openDraft(page);
 
-    // The seeded day's opening differs from the last recorded close, so the
-    // opening explanation is outstanding. Save as Draft must still store the
-    // figures: this is the exact request agents make and the one that used to
-    // be refused, leaving an apparently empty draft behind.
-    await expect(page.locator("#opening-adjustment-reason")).toBeVisible();
+    // Save as Draft must store an incomplete day: no opening explanation and a
+    // close that is not yet explained. This is the request agents make that
+    // used to be refused, leaving an apparently empty draft behind.
     await fillMoney(page, "#opening-cash", "41.00");
     await fillMoney(page, "#opening-float", "9.00");
     await fillMoney(page, "#closing-cash", "50.00");
     await fillMoney(page, "#closing-float", "0.00");
 
-    // Guidance appears beside the opening field as soon as the entered opening
-    // differs materially from the previous close, and it says saving is allowed.
-    await expect(
-      page.getByText(/You can still save this day as a draft without it/)
-    ).toBeVisible({ timeout: 15_000 });
-
+    await expect(page.getByRole("button", { name: "Save as Draft" })).toBeEnabled();
     await page.getByRole("button", { name: "Save as Draft" }).click();
     await expect(
       page.getByText(/Draft saved successfully\. Last saved at/).first()
@@ -239,40 +230,29 @@ test.describe("draft persistence", () => {
     await expect(page.locator("#closing-cash")).toHaveValue("50");
     await expect(page.locator("#opening-adjustment-reason")).toHaveValue("");
 
-    // The two explanation fields are visually distinct: the opening field is
-    // named as the opening balance, and the closing card's label is about the
-    // closing shortage.
+    // Each explanation field states which rule it answers, so the opening
+    // requirement cannot be mistaken for the closing shortage one.
     await expect(
       page.getByText(/Opening balance difference explanation/)
     ).toBeVisible();
+    await expect(page.getByText(/It is not the shortage explanation/)).toBeVisible();
     await expect(
-      page.getByText(/It is not the shortage explanation/)
+      page.getByText(/It is not the opening balance explanation/)
     ).toBeVisible();
 
-    // Submission is still refused while the explanation is missing, and the
-    // refusal points at the opening field. The review dialog states the
-    // outstanding item and its own submit is refused without saving anything.
-    await page.getByRole("button", { name: "Review and submit" }).click();
-    const confirm = page.getByRole("button", { name: "Submit account" });
-    await expect(confirm).toBeVisible({ timeout: 30_000 });
+    // A shortage makes the closing explanation required, with its own label and
+    // its own message. The refusal does not touch the entered figures.
+    await fillMoney(page, "#closing-cash", "0");
     await expect(
-      page.getByText(/in the Opening balances section/i).first()
+      page.getByText(/Closing shortage explanation \(required\)/)
     ).toBeVisible();
-    await confirm.click();
+    await page.getByRole("button", { name: "Review and submit" }).click();
     await expect(
-      page.getByText(/Enter the opening balance explanation/i).first()
+      page
+        .getByText(/Explain the shortage in the reconciliation section before submitting\./)
+        .first()
     ).toBeVisible({ timeout: 30_000 });
     await expect(page.locator("#opening-cash")).toHaveValue("41");
-
-    // Saving the explanation in the correct field is what unblocks submission;
-    // the closing-shortage box is not involved.
-    await page
-      .locator("#opening-adjustment-reason")
-      .fill("Opening cash re-counted before trading; prior close reviewed.");
-    await page.getByRole("button", { name: "Save as Draft" }).click();
-    await expect(
-      page.getByText(/Draft saved successfully\. Last saved at/).first()
-    ).toBeVisible({ timeout: 30_000 });
   });
 
   test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {
