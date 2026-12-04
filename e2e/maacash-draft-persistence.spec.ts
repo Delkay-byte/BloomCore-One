@@ -245,6 +245,9 @@ test.describe("draft persistence", () => {
     await expect(
       page.getByText(/Closing shortage explanation \(required\)/)
     ).toBeVisible();
+    // The seeded draft is shared with earlier tests that saved a closing note,
+    // so clear it: the closing explanation is the rule under test here.
+    await page.locator("#reconciliation-note").fill("");
     await page.getByRole("button", { name: "Review and submit" }).click();
     await expect(
       page
