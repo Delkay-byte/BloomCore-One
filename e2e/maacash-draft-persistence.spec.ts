@@ -25,10 +25,10 @@ async function fillMoney(page: import("@playwright/test").Page, selector: string
 }
 
 async function fillCompleteDraft(page: import("@playwright/test").Page) {
-  // The seeded day's opening differs from the last recorded close, so the server
-  // requires an explanation before it will store the draft. Without it the save
-  // is rejected and only the local autosave survives, which is exactly the
-  // confusion this suite exists to prevent.
+  // The seeded day's opening differs from the last recorded close. The
+  // explanation is required before *submission*; saving the draft never
+  // depends on it. Supplying it here keeps the rest of this test focused on
+  // round-tripping a complete day.
   await page
     .locator("#opening-adjustment-reason")
     .fill("Opening cash re-counted at the start of the shift; prior close reviewed.");
@@ -201,6 +201,83 @@ test.describe("draft persistence", () => {
     await expect(page.locator('[name="fullName"]')).toHaveValue("Draft Worker");
     await expect(page.locator('[name="email"]')).toHaveValue("draft.worker@test.local");
     await expect(page.locator('[name="phone"]')).toHaveValue("+233200000777");
+  });
+
+  test("saves an incomplete day before the explanations are known", async ({ page }) => {
+    await loginWorker(page);
+    await openDraft(page);
+
+    // Save as Draft must store an incomplete day: no opening explanation and a
+    // close that is not yet explained. This is the request agents make that
+    // used to be refused, leaving an apparently empty draft behind.
+    await fillMoney(page, "#opening-cash", "41.00");
+    await fillMoney(page, "#opening-float", "9.00");
+    await fillMoney(page, "#closing-cash", "50.00");
+    await fillMoney(page, "#closing-float", "0.00");
+
+    await expect(page.getByRole("button", { name: "Save as Draft" })).toBeEnabled();
+    await page.getByRole("button", { name: "Save as Draft" }).click();
+    await expect(
+      page.getByText(/Draft saved successfully\. Last saved at/).first()
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/We couldn't save your draft/)).toHaveCount(0);
+
+    // Leave and come back: only a committed server record can restore these.
+    await page.goto("/worker/dashboard");
+    await openDraft(page);
+    await expect(page.locator("#opening-cash")).toHaveValue("41");
+    await expect(page.locator("#opening-float")).toHaveValue("9");
+    await expect(page.locator("#closing-cash")).toHaveValue("50");
+
+    // Each explanation field states which rule it answers, so the opening
+    // requirement cannot be mistaken for the closing shortage one.
+    await expect(
+      page.getByText(/Opening balance difference explanation/)
+    ).toBeVisible();
+    await expect(page.getByText(/It is not the shortage explanation/)).toBeVisible();
+    await expect(
+      page.getByText(/It is not the opening balance explanation/)
+    ).toBeVisible();
+
+    // A shortage makes the closing explanation required, with its own label and
+    // its own message. The refusal does not touch the entered figures.
+    await fillMoney(page, "#closing-cash", "0");
+    await expect(
+      page.getByText(/Closing shortage explanation \(required\)/)
+    ).toBeVisible();
+    // The seeded draft is shared with earlier tests that saved a closing note,
+    // so clear it: the closing explanation is the rule under test here.
+    await page.locator("#reconciliation-note").fill("");
+    await page.getByRole("button", { name: "Review and submit" }).click();
+    await expect(
+      page
+        .getByText(/Explain the shortage in the reconciliation section before submitting\./)
+        .first()
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("#opening-cash")).toHaveValue("41");
+  });
+
+  test("moves focus to the opening explanation after a refused submit", async ({ page }) => {
+    await loginWorker(page);
+    await openDraft(page);
+
+    // A material opening difference with no explanation blocks submission.
+    await fillMoney(page, "#opening-cash", "41.00");
+    await fillMoney(page, "#opening-float", "9.00");
+    await fillMoney(page, "#closing-cash", "100.00");
+    await fillMoney(page, "#closing-float", "100.00");
+    await page.locator("#opening-adjustment-reason").fill("");
+
+    await page.getByRole("button", { name: "Review and submit" }).click();
+    await page.getByRole("button", { name: "Submit account" }).click();
+
+    await expect(
+      page.getByText(/Add at least 10 characters explaining the difference/).first()
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The modal's focus restoration must not win over the field-level error.
+    await expect(page.locator("#opening-adjustment-reason")).toBeFocused();
+    await expect(page.locator("#opening-cash")).toHaveValue("41.00");
   });
 
   test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {

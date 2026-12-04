@@ -40,6 +40,12 @@ import { SuccessTick } from "@/components/ui/SuccessTick";
 import Notice from "@/components/ui/Notice";
 import ReauthDialog from "@/components/ReauthDialog";
 import { ACTOR_PROOF_REQUIRED } from "@/lib/tenant-policy";
+import { openingDifferenceIsMaterial } from "@/lib/momo-ledger";
+import {
+  OPENING_EXPLANATION_MIN_LENGTH,
+  OPENING_EXPLANATION_REFUSAL,
+  isOpeningExplanationMissing,
+} from "@/lib/opening-balance";
 
 interface Expense {
   description: string;
@@ -62,6 +68,16 @@ interface AccountDetail {
   calculatedDifference: number;
   differenceStatus: string;
   reconciliationNote: string | null;
+  openingDifference: {
+    previousBusinessDate: string;
+    previousStatus: string;
+    previousClosingCash: number;
+    previousClosingMomoFloat: number;
+    previousClosingTotal: number;
+    cashDifference: number;
+    floatDifference: number;
+    material: boolean;
+  } | null;
   ledgerMode: string;
   openingBalanceSource: string;
   carriedFromAccountId: string | null;
@@ -263,6 +279,42 @@ export default function DailyAccountFormPage() {
     : "border-emerald-200 bg-emerald-50";
   const explanationRequired = isShortage;
 
+  // The server compares today's opening with the previous close when the day is
+  // submitted. The form mirrors that comparison on the live figures, using the
+  // same threshold and the same helper, so the requirement appears beside the
+  // right field while the agent types instead of only after a round-trip.
+  const openingDifference = account?.openingDifference ?? null;
+  const liveOpeningMaterial = openingDifference
+    ? openingDifferenceIsMaterial(
+        { cash: openingCash, float: openingMomoFloat },
+        {
+          cash: openingDifference.previousClosingCash,
+          float: openingDifference.previousClosingMomoFloat,
+        }
+      )
+    : false;
+  // Required before submission only. Saving a draft is never blocked by it.
+  const openingExplanationMissing = isOpeningExplanationMissing(
+    liveOpeningMaterial,
+    openingAdjustmentReason
+  );
+
+  function focusOpeningReason() {
+    // The confirmation dialog restores focus to its trigger while it unmounts.
+    // Move focus on the next frame so the field wins after that restoration.
+    requestAnimationFrame(() => {
+      const field = document.getElementById("opening-adjustment-reason");
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      field?.scrollIntoView({
+        block: "center",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      field?.focus({ preventScroll: true });
+    });
+  }
+
   async function buildFormData(): Promise<FormData> {
     const formData = new FormData();
     formData.set("openingCash", String(openingCash));
@@ -288,6 +340,11 @@ export default function DailyAccountFormPage() {
 
   async function handleSave() {
     if (saving) return;
+    // Saving a draft never depends on the opening-balance explanation. An agent
+    // who does not yet know why today's opening differs must still be able to
+    // put the day's figures on the server and finish the explanation later; the
+    // rule is enforced when the day is submitted, and the form says so beside
+    // the field.
     setSaving(true);
     setError("");
     setSuccess("");
@@ -317,6 +374,9 @@ export default function DailyAccountFormPage() {
       } else {
         setSaveFailed(true);
         setSaveError(saved.error || "");
+        if (saved.error && /opening balance differs/i.test(saved.error)) {
+          focusOpeningReason();
+        }
       }
     } catch (err) {
       if (isRedirectError(err)) {
@@ -337,6 +397,12 @@ export default function DailyAccountFormPage() {
     setSubmitting(true);
     setError("");
     try {
+      if (openingExplanationMissing) {
+        setError(OPENING_EXPLANATION_REFUSAL);
+        setConfirmOpen(false);
+        focusOpeningReason();
+        return;
+      }
       if (explanationRequired && !reconciliationNote.trim()) {
         setError(
           "This account has a shortage. Explain the shortage before submitting. Your figures stay unchanged."
@@ -662,31 +728,91 @@ export default function DailyAccountFormPage() {
                     ? "manually adjusted — explanation required"
                     : "entered manually"}
               </p>
-              {account.openingAdjustmentReason && (
-                <p className="mt-1 text-xs text-indigo-900">
-                  Saving history: {account.openingAdjustmentReason}
+              {openingDifference ? (
+                <dl className="mt-2 space-y-1 text-[11px] text-indigo-900">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>
+                      Previous close ({formatDate(openingDifference.previousBusinessDate)})
+                    </dt>
+                    <dd className="font-semibold tnum">
+                      <CediAmount amount={openingDifference.previousClosingTotal} />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>Today&rsquo;s opening (cash + E-cash)</dt>
+                    <dd className="font-semibold tnum">
+                      <CediAmount amount={result.openingTotal} />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>Difference</dt>
+                    <dd
+                      className={`font-semibold tnum ${liveOpeningMaterial ? "text-amber-800" : "text-indigo-900"}`}
+                    >
+                      <CediAmount
+                        amount={result.openingTotal - openingDifference.previousClosingTotal}
+                        showSign
+                      />
+                    </dd>
+                  </div>
+                  {openingDifference.previousStatus !== "reviewed" && (
+                    <p className="pt-1 text-indigo-800">
+                      The previous day is {openingDifference.previousStatus}, so its close is a
+                      reference only and cannot be carried forward automatically.
+                    </p>
+                  )}
+                </dl>
+              ) : (
+                <p className="mt-2 text-[11px] text-indigo-800">
+                  There is no earlier close for this branch, so this is the first opening balance.
+                </p>
+              )}
+              {account.openingAdjustmentReason && !openingExplanationMissing && (
+                <p className="mt-1 text-[11px] text-indigo-900">
+                  Saved explanation: {account.openingAdjustmentReason}
                 </p>
               )}
               <label
                 htmlFor="opening-adjustment-reason"
                 className="mt-2 block text-xs font-semibold text-indigo-900"
               >
-                Opening balance explanation
+                Opening balance difference explanation
+                {liveOpeningMaterial && (
+                  <span className="ml-1 font-bold text-amber-800">(required to submit)</span>
+                )}
               </label>
               <textarea
                 id="opening-adjustment-reason"
                 rows={2}
                 maxLength={500}
+                aria-required={liveOpeningMaterial}
+                aria-invalid={openingExplanationMissing}
+                aria-describedby="opening-adjustment-help"
                 value={openingAdjustmentReason}
-                onChange={(event) => setOpeningAdjustmentReason(event.target.value)}
-                placeholder="Required when your opening differs from the last recorded close by GH₵1.00 or more."
-                className="mt-1 w-full"
+                onChange={(event) => {
+                  setOpeningAdjustmentReason(event.target.value);
+                  if (saveFailed && /opening balance/i.test(saveError)) {
+                    setSaveFailed(false);
+                    setSaveError("");
+                  }
+                }}
+                placeholder="Explain any difference from the previous close (at least 10 characters)."
+                className={`mt-1 w-full ${openingExplanationMissing ? "!border-red-400" : ""}`}
               />
-              <p className="mt-1 text-[11px] text-indigo-800">
-                A reviewed, balanced previous close is carried forward
-                automatically. Unreviewed or unresolved days must be entered and
-                explained manually.
+              <p id="opening-adjustment-help" className="mt-1 text-[11px] text-indigo-800">
+                This explains the <strong>start of the day</strong>: why today&rsquo;s opening
+                balance differs from yesterday&rsquo;s recorded close. It is not the shortage
+                explanation. A reviewed, balanced previous close is carried forward
+                automatically; if your opening differs from it by GH₵1.00 or more, explain it
+                here. It is required before you submit, never before you save, and it is saved
+                with the day for the administrator.
               </p>
+              {openingExplanationMissing && (
+                <p className="mt-1 text-[11px] font-semibold text-amber-800" role="status">
+                  Add at least {OPENING_EXPLANATION_MIN_LENGTH} characters explaining the
+                  difference to submit. You can still save this day as a draft without it.
+                </p>
+              )}
             </div>
           </section>
 
@@ -979,10 +1105,10 @@ export default function DailyAccountFormPage() {
             <div className="mt-4">
               <label htmlFor="reconciliation-note" className="form-label">
                 {isShortage
-                  ? "Shortage explanation (required)"
+                  ? "Closing shortage explanation (required)"
                   : isPositive
-                    ? "Difference explanation (recommended)"
-                    : "Note (optional)"}
+                    ? "Closing difference explanation (recommended)"
+                    : "Closing note (optional)"}
               </label>
               <textarea
                 id="reconciliation-note"
@@ -999,7 +1125,10 @@ export default function DailyAccountFormPage() {
                 }
               />
               <p className="form-hint">
-                This explanation is saved with the reconciliation and shown to the administrator.
+                This explains the <strong>closing totals</strong>: what happened to money missing at
+                the close. It is not the opening balance explanation, which belongs in the Opening
+                balances (start of day) card. This explanation is saved with the reconciliation and
+                shown to the administrator.
               </p>
             </div>
           </section>
@@ -1106,6 +1235,12 @@ export default function DailyAccountFormPage() {
                 <Send size={15} aria-hidden />
                 Review and submit
               </button>
+              {openingExplanationMissing && (
+                <p className="mt-2 text-xs text-amber-800" role="status">
+                  You can save this draft now. To submit, add the opening balance difference
+                  explanation in Opening balances (start of day).
+                </p>
+              )}
             </div>
           </div>
           <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
@@ -1200,6 +1335,12 @@ export default function DailyAccountFormPage() {
             </dd>
           </div>
         </dl>
+        {openingExplanationMissing && (
+          <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+            Your opening balance differs from the previous close. Add an explanation of at least
+            {` ${OPENING_EXPLANATION_MIN_LENGTH} `}characters in the Opening balances section.
+          </p>
+        )}
         {isShortage && !reconciliationNote.trim() && (
           <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
             Explain the shortage in the reconciliation section before submitting.
