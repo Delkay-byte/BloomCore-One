@@ -40,6 +40,7 @@ import { SuccessTick } from "@/components/ui/SuccessTick";
 import Notice from "@/components/ui/Notice";
 import ReauthDialog from "@/components/ReauthDialog";
 import { ACTOR_PROOF_REQUIRED } from "@/lib/tenant-policy";
+import { openingDifferenceIsMaterial } from "@/lib/momo-ledger";
 import {
   OPENING_EXPLANATION_MIN_LENGTH,
   OPENING_EXPLANATION_REFUSAL,
@@ -278,15 +279,23 @@ export default function DailyAccountFormPage() {
     : "border-emerald-200 bg-emerald-50";
   const explanationRequired = isShortage;
 
-  // The opening balance is compared with the previous day's close on the
-  // server. The server refuses to store a draft while a material difference is
-  // unexplained, so the form has to ask for the same thing in the same place:
-  // otherwise the agent types a reason into the shortage box, the save is
-  // rejected, the device-local autosave still says "saved", and the next visit
-  // shows the last figures that actually reached the database.
+  // The server compares today's opening with the previous close when the day is
+  // submitted. The form mirrors that comparison on the live figures, using the
+  // same threshold and the same helper, so the requirement appears beside the
+  // right field while the agent types instead of only after a round-trip.
   const openingDifference = account?.openingDifference ?? null;
+  const liveOpeningMaterial = openingDifference
+    ? openingDifferenceIsMaterial(
+        { cash: openingCash, float: openingMomoFloat },
+        {
+          cash: openingDifference.previousClosingCash,
+          float: openingDifference.previousClosingMomoFloat,
+        }
+      )
+    : false;
+  // Required before submission only. Saving a draft is never blocked by it.
   const openingExplanationMissing = isOpeningExplanationMissing(
-    Boolean(openingDifference?.material),
+    liveOpeningMaterial,
     openingAdjustmentReason
   );
 
@@ -728,7 +737,7 @@ export default function DailyAccountFormPage() {
                   <div className="flex items-center justify-between gap-2">
                     <dt>Difference</dt>
                     <dd
-                      className={`font-semibold tnum ${openingDifference.material ? "text-amber-800" : "text-indigo-900"}`}
+                      className={`font-semibold tnum ${liveOpeningMaterial ? "text-amber-800" : "text-indigo-900"}`}
                     >
                       <CediAmount
                         amount={result.openingTotal - openingDifference.previousClosingTotal}
@@ -758,7 +767,7 @@ export default function DailyAccountFormPage() {
                 className="mt-2 block text-xs font-semibold text-indigo-900"
               >
                 Opening balance difference explanation
-                {openingDifference?.material && (
+                {liveOpeningMaterial && (
                   <span className="ml-1 font-bold text-amber-800">(required to submit)</span>
                 )}
               </label>
@@ -766,7 +775,7 @@ export default function DailyAccountFormPage() {
                 id="opening-adjustment-reason"
                 rows={2}
                 maxLength={500}
-                aria-required={Boolean(openingDifference?.material)}
+                aria-required={liveOpeningMaterial}
                 aria-invalid={openingExplanationMissing}
                 aria-describedby="opening-adjustment-help"
                 value={openingAdjustmentReason}

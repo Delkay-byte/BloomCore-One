@@ -219,9 +219,11 @@ test.describe("draft persistence", () => {
     await fillMoney(page, "#closing-cash", "50.00");
     await fillMoney(page, "#closing-float", "0.00");
 
+    // Guidance appears beside the opening field as soon as the entered opening
+    // differs materially from the previous close, and it says saving is allowed.
     await expect(
       page.getByText(/You can still save this day as a draft without it/)
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole("button", { name: "Save as Draft" }).click();
     await expect(
@@ -248,12 +250,29 @@ test.describe("draft persistence", () => {
     ).toBeVisible();
 
     // Submission is still refused while the explanation is missing, and the
-    // refusal points at the opening field.
+    // refusal points at the opening field. The review dialog states the
+    // outstanding item and its own submit is refused without saving anything.
     await page.getByRole("button", { name: "Review and submit" }).click();
+    const confirm = page.getByRole("button", { name: "Submit account" });
+    await expect(confirm).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByText(/in the Opening balances section/i).first()
+    ).toBeVisible();
+    await confirm.click();
     await expect(
       page.getByText(/Enter the opening balance explanation/i).first()
     ).toBeVisible({ timeout: 30_000 });
     await expect(page.locator("#opening-cash")).toHaveValue("41");
+
+    // Saving the explanation in the correct field is what unblocks submission;
+    // the closing-shortage box is not involved.
+    await page
+      .locator("#opening-adjustment-reason")
+      .fill("Opening cash re-counted before trading; prior close reviewed.");
+    await page.getByRole("button", { name: "Save as Draft" }).click();
+    await expect(
+      page.getByText(/Draft saved successfully\. Last saved at/).first()
+    ).toBeVisible({ timeout: 30_000 });
   });
 
   test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {
