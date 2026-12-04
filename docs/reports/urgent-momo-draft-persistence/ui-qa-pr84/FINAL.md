@@ -43,9 +43,11 @@ to `e2e/maacash-draft-persistence.spec.ts`.
 | `npm run build` | passed |
 | `npx playwright test e2e/maacash-draft-persistence.spec.ts --workers=1` | 9 passed (1.7m) |
 | Focus at all four viewports | `#opening-adjustment-reason` |
-| Full CI workflow | run `47438495229` — status recorded below |
+| Full CI workflow | run `47438495229` — `completed`, `success` |
 
-CI status: pending at time of writing; see final message for actual conclusion.
+All eight CI jobs passed: SQLite generate/lint/typecheck/tests/build, secret
+scan, mobile browser/offline-shell, PostgreSQL migration/integration, dependency
+review, draft persistence/opening-balance browser tests, and CodeQL.
 
 No financial rule, validation rule, authentication, tenant isolation or audit
 control was changed. Do not merge or deploy from this QA branch.
