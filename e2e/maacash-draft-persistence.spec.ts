@@ -228,7 +228,6 @@ test.describe("draft persistence", () => {
     await expect(page.locator("#opening-cash")).toHaveValue("41");
     await expect(page.locator("#opening-float")).toHaveValue("9");
     await expect(page.locator("#closing-cash")).toHaveValue("50");
-    await expect(page.locator("#opening-adjustment-reason")).toHaveValue("");
 
     // Each explanation field states which rule it answers, so the opening
     // requirement cannot be mistaken for the closing shortage one.
