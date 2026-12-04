@@ -163,6 +163,41 @@ jobs:
           RATE_LIMIT_HMAC_SECRET: e2e-rate-limit-secret-32-bytes-long
           MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
+  draft-persistence-browser:
+    name: Draft persistence and opening-balance browser tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      # The seeded day's opening differs from its previous close, so this spec is
+      # the one that proves a draft is stored while that difference is still
+      # unexplained, and that submission refuses it until the opening-balance
+      # explanation is saved.
+      - name: Draft persistence browser tests
+        run: npm run test:e2e -- --project=chromium e2e/maacash-draft-persistence.spec.ts
+        env:
+          CI: "true"
+          JWT_SECRET: e2e-secret-not-for-production
+          TURNSTILE_ENABLED: "false"
+          RATE_LIMIT_HMAC_SECRET: e2e-rate-limit-secret-32-bytes-long
+          MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
   secret-scan:
     name: Secret scan (working tree and full history)
     runs-on: ubuntu-latest

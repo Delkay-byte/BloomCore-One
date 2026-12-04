@@ -31,19 +31,73 @@ import {
   encodeReconciliationStatus,
   resolveStoredDifference,
 } from "@/lib/momo-reconciliation";
-import { createAuditLogTx } from "@/lib/audit";
+import { createAuditLog, createAuditLogTx } from "@/lib/audit";
 import {
   ledgerSummaryForAccount,
   latestPriorDailyAccount,
   resolveOpeningCarryForward,
 } from "@/lib/momo-ledger-service";
 import { openingDifferenceIsMaterial } from "@/lib/momo-ledger";
+import {
+  DAILY_ACCOUNT_RULES,
+  OPENING_EXPLANATION_MAX_LENGTH,
+  OPENING_EXPLANATION_REFUSAL,
+  isOpeningExplanationMissing,
+} from "@/lib/opening-balance";
 import { revalidatePath } from "next/cache";
 
 export interface ActionResponse {
   success: boolean;
   error?: string;
   data?: unknown;
+}
+
+/**
+ * Record a refused daily-account draft save or submission.
+ *
+ * Before this a refusal left no server-side trace at all: the agent saw an
+ * error, the logs saw nothing, and the business could neither measure the
+ * problem nor find who it was affecting. Every attempt now ends in exactly one
+ * event - a rejection row here, or the existing in-transaction success row
+ * (`daily_account.updated` / `daily_account.submitted`), which carries the same
+ * operation, outcome and correlation fields.
+ *
+ * Deliberately excluded: opening and closing amounts, transaction amounts and
+ * the raw explanation text. Only actor, tenant, branch, report date, the rule
+ * that refused the action and a correlation id are stored, so the trail can be
+ * read without exposing money.
+ *
+ * Uses createAuditLog(), the existing append-only audit path, which cannot fail
+ * the agent's request: a monitoring outage must never block a save.
+ */
+async function recordDailyAccountEvent(input: {
+  userId: string;
+  tenantId: string;
+  locationId: string;
+  accountId: string;
+  businessDate: Date;
+  operation: "draft_save" | "submit";
+  ruleId: string;
+  correlationId: string;
+}) {
+  await createAuditLog({
+    userId: input.userId,
+    tenantId: input.tenantId,
+    branchId: input.locationId,
+    action:
+      input.operation === "draft_save"
+        ? "daily_account.draft_save_rejected"
+        : "daily_account.submission_rejected",
+    entityType: "daily_account",
+    entityId: input.accountId,
+    details: {
+      operation: input.operation,
+      outcome: "rejected",
+      ruleId: input.ruleId,
+      businessDate: input.businessDate.toISOString().slice(0, 10),
+      correlationId: input.correlationId,
+    },
+  });
 }
 
 /**
@@ -188,6 +242,8 @@ export async function saveDailyAccount(
   formData: FormData
 ): Promise<ActionResponse> {
   const ctx = await requireTenantWorker();
+  // Correlates every event produced by this one attempt.
+  const correlationId = crypto.randomUUID();
 
   const account = await db.dailyAccount.findFirst({
     where: { id: accountId, tenantId: ctx.tenantId },
@@ -258,6 +314,16 @@ export async function saveDailyAccount(
   });
 
   if (!validated.success) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "draft_save",
+      ruleId: DAILY_ACCOUNT_RULES.INVALID_INPUT,
+      correlationId,
+    });
     return { success: false, error: validated.error.issues[0].message };
   }
 
@@ -287,8 +353,9 @@ export async function saveDailyAccount(
   const totalExpenses = effective.totalExpenses;
 
   // Opening-balance continuity. A material difference from the latest known
-  // close has to be explained; the source is recorded so a reader can tell an
-  // automatically carried balance from a manual one.
+  // close has to be explained before the day is submitted; the source is
+  // recorded so a reader can tell an automatically carried balance from a
+  // manual one. Saving a draft never enforces the explanation: see below.
   const prior = await latestPriorDailyAccount({
     tenantId: ctx.tenantId,
     locationId: account.locationId,
@@ -303,17 +370,31 @@ export async function saveDailyAccount(
         { cash: prior.closingCash, float: prior.closingMomoFloat }
       )
     : false;
-  if (materialOpeningDifference && openingReasonRaw.length < 10) {
+  // A draft is a record of work in progress, not a financial event. An
+  // unexplained difference is stored with the figures so the agent can come
+  // back to it once the money has been traced. Refusing the save here was the
+  // whole defect that emptied agents' drafts: the figures never reached the
+  // database, the device-local autosave still said "saved", and the next visit
+  // restored the last figures that were actually persisted.
+  //
+  // The rule is still enforced, at the point where the day actually closes:
+  // submitDailyAccount() refuses to submit while the difference is unexplained.
+  if (openingReasonRaw.length > OPENING_EXPLANATION_MAX_LENGTH) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "draft_save",
+      ruleId: DAILY_ACCOUNT_RULES.OPENING_BALANCE_EXPLANATION_TOO_LONG,
+      correlationId,
+    });
     return {
       success: false,
-      error:
-        "This opening balance differs from the last recorded close. Explain the difference in at least 10 characters.",
-    };
-  }
-  if (openingReasonRaw.length > 500) {
-    return {
-      success: false,
-      error: "The opening balance explanation must be 500 characters or fewer.",
+      error: "The opening balance explanation must be "
+        + String(OPENING_EXPLANATION_MAX_LENGTH)
+        + " characters or fewer.",
     };
   }
   const openingBalanceSource = materialOpeningDifference
@@ -321,7 +402,12 @@ export async function saveDailyAccount(
     : account.carriedFromAccountId && prior?.accountId === account.carriedFromAccountId
       ? "carried"
       : "manual";
-  const openingAdjustmentReason = materialOpeningDifference ? openingReasonRaw : null;
+  // Keep whatever the agent has typed, even a partial explanation, so it is
+  // still there when they return to the draft. Types and length are validated
+  // above; only the "must be complete" rule waits for submission.
+  const openingAdjustmentReason = materialOpeningDifference
+    ? openingReasonRaw || null
+    : null;
 
   const reconciled = reconcileDailyAccount({
     openingMomoFloat: parsed.openingMomoFloat,
@@ -396,6 +482,7 @@ export async function saveDailyAccount(
     await createAuditLogTx(tx, {
       userId: ctx.userId,
       tenantId: ctx.tenantId,
+      branchId: account.locationId,
       action: "daily_account.updated",
       entityType: "dailyAccount",
       entityId: accountId,
@@ -411,11 +498,29 @@ export async function saveDailyAccount(
         ledgerMode: account.ledgerMode,
         openingBalanceSource,
         openingAdjusted: materialOpeningDifference,
+        openingExplanationPresent: !isOpeningExplanationMissing(
+          materialOpeningDifference,
+          openingAdjustmentReason
+        ),
+        operation: "draft_save",
+        outcome: "succeeded",
+        reportDate: account.businessDate.toISOString().slice(0, 10),
+        correlationId,
       },
     });
   });
 
   if (!persisted) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "draft_save",
+      ruleId: DAILY_ACCOUNT_RULES.DRAFT_CONFLICT,
+      correlationId,
+    });
     return {
       success: false,
       error: "This account has already been submitted. Reopen it to review the saved figures.",
@@ -683,6 +788,7 @@ export async function submitDailyAccount(
   actorProofToken?: string
 ): Promise<ActionResponse> {
   const ctx = await requireTenantWorker();
+  const correlationId = crypto.randomUUID();
 
   const account = await db.dailyAccount.findFirst({
     where: { id: accountId, tenantId: ctx.tenantId },
@@ -748,10 +854,58 @@ export async function submitDailyAccount(
     airtimeSold === 0 &&
     totalExpenses === 0
   ) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "submit",
+      ruleId: DAILY_ACCOUNT_RULES.EMPTY_ACCOUNT,
+      correlationId,
+    });
     return {
       success: false,
       error: "Please fill in the account details before submitting",
     };
+  }
+
+  // Opening-balance continuity, enforced where the day actually closes. The
+  // draft stored whatever the agent had typed, including a partial or missing
+  // explanation; submission refuses an unexplained material difference and
+  // names the field, so the closing-shortage box cannot be mistaken for this
+  // one. The comparison is the same tenant + branch + earlier-date close the
+  // save used: no new formula, and a missing previous day is never treated as
+  // a zero close.
+  const openingPrior = await latestPriorDailyAccount({
+    tenantId: ctx.tenantId,
+    locationId: account.locationId,
+    businessDate: account.businessDate,
+    excludeAccountId: account.id,
+  });
+  const openingMaterial = openingPrior
+    ? openingDifferenceIsMaterial(
+        {
+          cash: Number(account.openingCash),
+          float: Number(account.openingMomoFloat),
+        },
+        { cash: openingPrior.closingCash, float: openingPrior.closingMomoFloat }
+      )
+    : false;
+  if (
+    isOpeningExplanationMissing(openingMaterial, account.openingAdjustmentReason)
+  ) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "submit",
+      ruleId: DAILY_ACCOUNT_RULES.OPENING_BALANCE_EXPLANATION,
+      correlationId,
+    });
+    return { success: false, error: OPENING_EXPLANATION_REFUSAL };
   }
 
   // A2: the business decides whether a day can close without a shift, and
@@ -771,6 +925,16 @@ export async function submitDailyAccount(
       select: { id: true },
     });
     if (!closedShift) {
+      await recordDailyAccountEvent({
+        userId: ctx.userId,
+        tenantId: ctx.tenantId,
+        locationId: account.locationId,
+        accountId,
+        businessDate: account.businessDate,
+        operation: "submit",
+        ruleId: DAILY_ACCOUNT_RULES.SHIFT_REQUIRED,
+        correlationId,
+      });
       return { success: false, error: SHIFT_REQUIRED_REFUSAL };
     }
   }
@@ -790,6 +954,16 @@ export async function submitDailyAccount(
     reconciled.differenceStatus === "shortage" &&
     !account.reconciliationNote?.trim()
   ) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "submit",
+      ruleId: DAILY_ACCOUNT_RULES.SHORTAGE_EXPLANATION,
+      correlationId,
+    });
     return {
       success: false,
       error:
@@ -838,10 +1012,15 @@ export async function submitDailyAccount(
         await createAuditLogTx(tx, {
           userId: ctx.userId,
           tenantId: ctx.tenantId,
+          branchId: account.locationId,
           action: "daily_account.submitted",
           entityType: "daily_account",
           entityId: accountId,
           details: {
+            operation: "submit",
+            outcome: "succeeded",
+            reportDate: account.businessDate.toISOString().slice(0, 10),
+            correlationId,
             businessDate: account.businessDate,
             locationId: account.locationId,
             difference: reconciled.difference,
@@ -859,6 +1038,16 @@ export async function submitDailyAccount(
     });
   } catch (error) {
     if (error instanceof StepUpDeniedError) {
+      await recordDailyAccountEvent({
+        userId: ctx.userId,
+        tenantId: ctx.tenantId,
+        locationId: account.locationId,
+        accountId,
+        businessDate: account.businessDate,
+        operation: "submit",
+        ruleId: DAILY_ACCOUNT_RULES.ACTOR_PROOF,
+        correlationId,
+      });
       return { success: false, error: ACTOR_PROOF_REQUIRED };
     }
     return {
@@ -1129,7 +1318,61 @@ export async function getDailyAccountById(id: string) {
     }
   }
 
-  return account;
+  // The previous close is part of the day's opening position, so the form has
+  // to be able to show *why* an explanation is being demanded. Comparing on
+  // the client as well as the server keeps the two from disagreeing: the form
+  // can block the save with a field-level message instead of letting the agent
+  // submit and receive a refusal they cannot map to a control.
+  const prior = await latestPriorDailyAccount({
+    tenantId: ctx.tenantId,
+    locationId: account.locationId,
+    businessDate: account.businessDate,
+    excludeAccountId: account.id,
+  });
+  const roundMoney = (value: number): number =>
+    Math.round((value + Number.EPSILON) * 100) / 100;
+  const openingCash = roundMoney(Number(account.openingCash));
+  const openingMomoFloat = roundMoney(Number(account.openingMomoFloat));
+  const materialOpeningDifference = prior
+    ? openingDifferenceIsMaterial(
+        { cash: openingCash, float: openingMomoFloat },
+        { cash: prior.closingCash, float: prior.closingMomoFloat }
+      )
+    : false;
+
+  return {
+    ...account,
+    // Money leaves the server as plain numbers. Prisma Decimals are class
+    // instances; a client component receiving them from a server action cannot
+    // rely on Number() succeeding, and a failed conversion renders an empty
+    // field even though the database row holds the saved figure.
+    openingCash,
+    openingMomoFloat,
+    closingCash: roundMoney(Number(account.closingCash)),
+    closingMomoFloat: roundMoney(Number(account.closingMomoFloat)),
+    commission: roundMoney(Number(account.commission)),
+    debtsCollected: roundMoney(Number(account.debtsCollected)),
+    otherIncome: roundMoney(Number(account.otherIncome ?? 0)),
+    totalAirtimeSold: roundMoney(Number(account.totalAirtimeSold)),
+    totalExpenses: roundMoney(Number(account.totalExpenses)),
+    calculatedDifference: roundMoney(Number(account.calculatedDifference)),
+    expenses: account.expenses.map((expense) => ({
+      ...expense,
+      amount: roundMoney(Number(expense.amount)),
+    })),
+    openingDifference: prior
+      ? {
+          previousBusinessDate: prior.businessDate.toISOString(),
+          previousStatus: prior.status,
+          previousClosingCash: prior.closingCash,
+          previousClosingMomoFloat: prior.closingMomoFloat,
+          previousClosingTotal: roundMoney(prior.closingCash + prior.closingMomoFloat),
+          cashDifference: roundMoney(openingCash - prior.closingCash),
+          floatDifference: roundMoney(openingMomoFloat - prior.closingMomoFloat),
+          material: materialOpeningDifference,
+        }
+      : null,
+  };
 }
 
 export async function getWorkerDailyAccounts(workerId?: string) {

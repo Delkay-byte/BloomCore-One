@@ -25,10 +25,10 @@ async function fillMoney(page: import("@playwright/test").Page, selector: string
 }
 
 async function fillCompleteDraft(page: import("@playwright/test").Page) {
-  // The seeded day's opening differs from the last recorded close, so the server
-  // requires an explanation before it will store the draft. Without it the save
-  // is rejected and only the local autosave survives, which is exactly the
-  // confusion this suite exists to prevent.
+  // The seeded day's opening differs from the last recorded close. The
+  // explanation is required before *submission*; saving the draft never
+  // depends on it. Supplying it here keeps the rest of this test focused on
+  // round-tripping a complete day.
   await page
     .locator("#opening-adjustment-reason")
     .fill("Opening cash re-counted at the start of the shift; prior close reviewed.");
@@ -201,6 +201,59 @@ test.describe("draft persistence", () => {
     await expect(page.locator('[name="fullName"]')).toHaveValue("Draft Worker");
     await expect(page.locator('[name="email"]')).toHaveValue("draft.worker@test.local");
     await expect(page.locator('[name="phone"]')).toHaveValue("+233200000777");
+  });
+
+  test("saves figures with an unexplained opening difference and restores them", async ({
+    page,
+  }) => {
+    await loginWorker(page);
+    await openDraft(page);
+
+    // The seeded day's opening differs from the last recorded close, so the
+    // opening explanation is outstanding. Save as Draft must still store the
+    // figures: this is the exact request agents make and the one that used to
+    // be refused, leaving an apparently empty draft behind.
+    await expect(page.locator("#opening-adjustment-reason")).toBeVisible();
+    await fillMoney(page, "#opening-cash", "41.00");
+    await fillMoney(page, "#opening-float", "9.00");
+    await fillMoney(page, "#closing-cash", "50.00");
+    await fillMoney(page, "#closing-float", "0.00");
+
+    await expect(
+      page.getByText(/You can still save this day as a draft without it/)
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Save as Draft" }).click();
+    await expect(
+      page.getByText(/Draft saved successfully\. Last saved at/).first()
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/We couldn't save your draft/)).toHaveCount(0);
+
+    // Leave and come back: only a committed server record can restore these.
+    await page.goto("/worker/dashboard");
+    await openDraft(page);
+    await expect(page.locator("#opening-cash")).toHaveValue("41");
+    await expect(page.locator("#opening-float")).toHaveValue("9");
+    await expect(page.locator("#closing-cash")).toHaveValue("50");
+    await expect(page.locator("#opening-adjustment-reason")).toHaveValue("");
+
+    // The two explanation fields are visually distinct: the opening field is
+    // named as the opening balance, and the closing card's label is about the
+    // closing shortage.
+    await expect(
+      page.getByText(/Opening balance difference explanation/)
+    ).toBeVisible();
+    await expect(
+      page.getByText(/It is not the shortage explanation/)
+    ).toBeVisible();
+
+    // Submission is still refused while the explanation is missing, and the
+    // refusal points at the opening field.
+    await page.getByRole("button", { name: "Review and submit" }).click();
+    await expect(
+      page.getByText(/Enter the opening balance explanation/i).first()
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("#opening-cash")).toHaveValue("41");
   });
 
   test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {
