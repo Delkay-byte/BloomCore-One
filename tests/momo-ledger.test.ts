@@ -694,12 +694,22 @@ describe("opening-balance roll-forward", () => {
     const created = await createDailyAccount(location.id, "2026-11-24");
     const accountId = (created.data as { id: string }).id;
 
+    // The figure is stored even while the explanation is outstanding: a draft
+    // is work in progress. The rule is enforced when the day is submitted.
     const unexplained = await saveDailyAccount(
       accountId,
       dailyForm({ openingCash: "1050", openingMomoFloat: "200" })
     );
-    expect(unexplained.success).toBe(false);
-    expect(unexplained.error).toContain("Explain");
+    expect(unexplained.success).toBe(true);
+    const draftRow = await prisma.dailyAccount.findUnique({
+      where: { id: accountId },
+    });
+    expect(Number(draftRow!.openingCash)).toBe(1050);
+    expect(draftRow!.openingAdjustmentReason).toBeNull();
+
+    const blocked = await submitDailyAccount(accountId);
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toContain("opening balance explanation");
 
     const explained = await saveDailyAccount(
       accountId,

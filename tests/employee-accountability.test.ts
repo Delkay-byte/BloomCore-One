@@ -312,6 +312,11 @@ describe("shared-device actor proof", () => {
         businessDate: new Date(Date.UTC(2026, 10, 13)),
         openingCash: 10,
         closingCash: 20,
+        // The opening-balance continuity rule is a prerequisite, not the
+        // subject of this test: without an explanation the submission would be
+        // refused for that reason before the grant is ever claimed.
+        openingAdjustmentReason:
+          "Opening float entered manually for the replay fixture.",
         status: "draft",
       },
     });
