@@ -257,6 +257,29 @@ test.describe("draft persistence", () => {
     await expect(page.locator("#opening-cash")).toHaveValue("41");
   });
 
+  test("moves focus to the opening explanation after a refused submit", async ({ page }) => {
+    await loginWorker(page);
+    await openDraft(page);
+
+    // A material opening difference with no explanation blocks submission.
+    await fillMoney(page, "#opening-cash", "41.00");
+    await fillMoney(page, "#opening-float", "9.00");
+    await fillMoney(page, "#closing-cash", "100.00");
+    await fillMoney(page, "#closing-float", "100.00");
+    await page.locator("#opening-adjustment-reason").fill("");
+
+    await page.getByRole("button", { name: "Review and submit" }).click();
+    await page.getByRole("button", { name: "Submit account" }).click();
+
+    await expect(
+      page.getByText(/Add at least 10 characters explaining the difference/).first()
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The modal's focus restoration must not win over the field-level error.
+    await expect(page.locator("#opening-adjustment-reason")).toBeFocused();
+    await expect(page.locator("#opening-cash")).toHaveValue("41.00");
+  });
+
   test("saved figures survive a fresh browser context with no local draft", async ({ browser }) => {
     const baseURL = test.info().project.use.baseURL;
     const first = await browser.newContext({ baseURL });

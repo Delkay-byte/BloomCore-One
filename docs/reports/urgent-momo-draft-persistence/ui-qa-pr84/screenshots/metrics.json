@@ -1,0 +1,354 @@
+[
+  {
+    "name": "desktop-1280",
+    "width": 1280,
+    "height": 900,
+    "metrics": {
+      "innerWidth": 1280,
+      "scrollWidth": 1280,
+      "horizontalOverflow": false,
+      "boxes": {
+        "opening-cash": {
+          "x": 73,
+          "y": 354,
+          "w": 357,
+          "h": 36,
+          "scrollW": 357,
+          "clientW": 357
+        },
+        "opening-float": {
+          "x": 518,
+          "y": 354,
+          "w": 357,
+          "h": 36,
+          "scrollW": 357,
+          "clientW": 357
+        },
+        "opening-adjustment-reason": {
+          "x": 36,
+          "y": 708,
+          "w": 848,
+          "h": 62,
+          "scrollW": 846,
+          "clientW": 846
+        },
+        "reconciliation-note": {
+          "x": 21,
+          "y": 2582,
+          "w": 878,
+          "h": 82,
+          "scrollW": 876,
+          "clientW": 876
+        }
+      },
+      "buttons": [
+        {
+          "text": "Back to dashboard",
+          "x": 0,
+          "w": 136
+        },
+        {
+          "text": "Use the transaction ledger for this day",
+          "x": 21,
+          "w": 308
+        },
+        {
+          "text": "+ Add Expense",
+          "x": 771,
+          "w": 115
+        },
+        {
+          "text": "Save as Draft",
+          "x": 957,
+          "w": 306
+        },
+        {
+          "text": "Review and submit",
+          "x": 957,
+          "w": 306
+        }
+      ],
+      "openingRequired": true,
+      "shortageLabel": true,
+      "openingHelp": true,
+      "closingHelp": true,
+      "previousClose": true,
+      "todayOpening": true,
+      "difference": true,
+      "currencyGlyph": true
+    },
+    "focus": {
+      "id": "opening-adjustment-reason",
+      "tag": "TEXTAREA",
+      "outline": "3px",
+      "shadow": "rgb(185, 216, 203) 0px 0px 0px 3px",
+      "errorText": true,
+      "draftHint": true
+    },
+    "consoleErrors": []
+  },
+  {
+    "name": "mobile-360",
+    "width": 360,
+    "height": 780,
+    "metrics": {
+      "innerWidth": 360,
+      "scrollWidth": 360,
+      "horizontalOverflow": false,
+      "boxes": {
+        "opening-cash": {
+          "x": 69,
+          "y": 442,
+          "w": 250,
+          "h": 36,
+          "scrollW": 250,
+          "clientW": 250
+        },
+        "opening-float": {
+          "x": 69,
+          "y": 572,
+          "w": 250,
+          "h": 36,
+          "scrollW": 250,
+          "clientW": 250
+        },
+        "opening-adjustment-reason": {
+          "x": 32,
+          "y": 1060,
+          "w": 296,
+          "h": 62,
+          "scrollW": 294,
+          "clientW": 294
+        },
+        "reconciliation-note": {
+          "x": 17,
+          "y": 3510,
+          "w": 326,
+          "h": 82,
+          "scrollW": 324,
+          "clientW": 324
+        }
+      },
+      "buttons": [
+        {
+          "text": "Back to dashboard",
+          "x": 0,
+          "w": 136
+        },
+        {
+          "text": "Use the transaction ledger for this day",
+          "x": 17,
+          "w": 308
+        },
+        {
+          "text": "+ Add Expense",
+          "x": 30,
+          "w": 115
+        },
+        {
+          "text": "Save as Draft",
+          "x": 17,
+          "w": 326
+        },
+        {
+          "text": "Review and submit",
+          "x": 17,
+          "w": 326
+        }
+      ],
+      "openingRequired": true,
+      "shortageLabel": true,
+      "openingHelp": true,
+      "closingHelp": true,
+      "previousClose": true,
+      "todayOpening": true,
+      "difference": true,
+      "currencyGlyph": true
+    },
+    "focus": {
+      "id": "opening-adjustment-reason",
+      "tag": "TEXTAREA",
+      "outline": "3px",
+      "shadow": "rgb(185, 216, 203) 0px 0px 0px 3px",
+      "errorText": true,
+      "draftHint": true
+    },
+    "consoleErrors": []
+  },
+  {
+    "name": "mobile-390",
+    "width": 390,
+    "height": 844,
+    "metrics": {
+      "innerWidth": 390,
+      "scrollWidth": 390,
+      "horizontalOverflow": false,
+      "boxes": {
+        "opening-cash": {
+          "x": 69,
+          "y": 442,
+          "w": 280,
+          "h": 36,
+          "scrollW": 280,
+          "clientW": 280
+        },
+        "opening-float": {
+          "x": 69,
+          "y": 572,
+          "w": 280,
+          "h": 36,
+          "scrollW": 280,
+          "clientW": 280
+        },
+        "opening-adjustment-reason": {
+          "x": 32,
+          "y": 1027,
+          "w": 326,
+          "h": 62,
+          "scrollW": 324,
+          "clientW": 324
+        },
+        "reconciliation-note": {
+          "x": 17,
+          "y": 3401,
+          "w": 356,
+          "h": 82,
+          "scrollW": 354,
+          "clientW": 354
+        }
+      },
+      "buttons": [
+        {
+          "text": "Back to dashboard",
+          "x": 0,
+          "w": 136
+        },
+        {
+          "text": "Use the transaction ledger for this day",
+          "x": 17,
+          "w": 308
+        },
+        {
+          "text": "+ Add Expense",
+          "x": 30,
+          "w": 115
+        },
+        {
+          "text": "Save as Draft",
+          "x": 17,
+          "w": 356
+        },
+        {
+          "text": "Review and submit",
+          "x": 17,
+          "w": 356
+        }
+      ],
+      "openingRequired": true,
+      "shortageLabel": true,
+      "openingHelp": true,
+      "closingHelp": true,
+      "previousClose": true,
+      "todayOpening": true,
+      "difference": true,
+      "currencyGlyph": true
+    },
+    "focus": {
+      "id": "opening-adjustment-reason",
+      "tag": "TEXTAREA",
+      "outline": "3px",
+      "shadow": "rgb(185, 216, 203) 0px 0px 0px 3px",
+      "errorText": true,
+      "draftHint": true
+    },
+    "consoleErrors": []
+  },
+  {
+    "name": "mobile-430",
+    "width": 430,
+    "height": 932,
+    "metrics": {
+      "innerWidth": 430,
+      "scrollWidth": 430,
+      "horizontalOverflow": false,
+      "boxes": {
+        "opening-cash": {
+          "x": 69,
+          "y": 442,
+          "w": 320,
+          "h": 36,
+          "scrollW": 320,
+          "clientW": 320
+        },
+        "opening-float": {
+          "x": 69,
+          "y": 572,
+          "w": 320,
+          "h": 36,
+          "scrollW": 320,
+          "clientW": 320
+        },
+        "opening-adjustment-reason": {
+          "x": 32,
+          "y": 983,
+          "w": 366,
+          "h": 62,
+          "scrollW": 364,
+          "clientW": 364
+        },
+        "reconciliation-note": {
+          "x": 17,
+          "y": 3329,
+          "w": 396,
+          "h": 82,
+          "scrollW": 394,
+          "clientW": 394
+        }
+      },
+      "buttons": [
+        {
+          "text": "Back to dashboard",
+          "x": 0,
+          "w": 136
+        },
+        {
+          "text": "Use the transaction ledger for this day",
+          "x": 17,
+          "w": 308
+        },
+        {
+          "text": "+ Add Expense",
+          "x": 30,
+          "w": 115
+        },
+        {
+          "text": "Save as Draft",
+          "x": 17,
+          "w": 396
+        },
+        {
+          "text": "Review and submit",
+          "x": 17,
+          "w": 396
+        }
+      ],
+      "openingRequired": true,
+      "shortageLabel": true,
+      "openingHelp": true,
+      "closingHelp": true,
+      "previousClose": true,
+      "todayOpening": true,
+      "difference": true,
+      "currencyGlyph": true
+    },
+    "focus": {
+      "id": "opening-adjustment-reason",
+      "tag": "TEXTAREA",
+      "outline": "3px",
+      "shadow": "rgb(185, 216, 203) 0px 0px 0px 3px",
+      "errorText": true,
+      "draftHint": true
+    },
+    "consoleErrors": []
+  }
+]

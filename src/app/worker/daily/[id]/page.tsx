@@ -300,9 +300,19 @@ export default function DailyAccountFormPage() {
   );
 
   function focusOpeningReason() {
-    const field = document.getElementById("opening-adjustment-reason");
-    field?.scrollIntoView({ block: "center", behavior: "smooth" });
-    field?.focus({ preventScroll: true });
+    // The confirmation dialog restores focus to its trigger while it unmounts.
+    // Move focus on the next frame so the field wins after that restoration.
+    requestAnimationFrame(() => {
+      const field = document.getElementById("opening-adjustment-reason");
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      field?.scrollIntoView({
+        block: "center",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      field?.focus({ preventScroll: true });
+    });
   }
 
   async function buildFormData(): Promise<FormData> {
