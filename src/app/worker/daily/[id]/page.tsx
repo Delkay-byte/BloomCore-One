@@ -40,12 +40,19 @@ import { SuccessTick } from "@/components/ui/SuccessTick";
 import Notice from "@/components/ui/Notice";
 import ReauthDialog from "@/components/ReauthDialog";
 import { ACTOR_PROOF_REQUIRED } from "@/lib/tenant-policy";
-import { openingDifferenceIsMaterial } from "@/lib/momo-ledger";
 import {
   OPENING_EXPLANATION_MIN_LENGTH,
   OPENING_EXPLANATION_REFUSAL,
   isOpeningExplanationMissing,
 } from "@/lib/opening-balance";
+import {
+  OPENING_ADJUSTMENT_NOTE_MIN_LENGTH,
+  hasOpeningAdjustments,
+  isLateEntry,
+  isOpeningAdjustmentNoteMissing,
+  normalizeOpeningAdjustments,
+  reconcileOpening,
+} from "@/lib/momo-daily-reporting";
 
 interface Expense {
   description: string;
@@ -55,7 +62,54 @@ interface AccountDetail {
   id: string;
   businessDate: Date;
   status: string;
+  createdAt?: string | Date;
   updatedAt?: string | Date;
+  submittedAt?: string | null;
+  lateEntry?: boolean;
+  openingCashAdded?: number;
+  openingFloatAdded?: number;
+  openingCashWithdrawn?: number;
+  openingFloatWithdrawn?: number;
+  openingAdjustmentReference?: string | null;
+  openingFloatAdjustmentNote?: string | null;
+  openingReconciliation?: {
+    hasPrior: boolean;
+    previousBusinessDate: string | null;
+    previousCash: number;
+    previousFloat: number;
+    previousTotal: number;
+    cashAdded: number;
+    floatAdded: number;
+    cashWithdrawn: number;
+    floatWithdrawn: number;
+    additionsTotal: number;
+    withdrawalsTotal: number;
+    expectedCash: number;
+    expectedFloat: number;
+    expectedTotal: number;
+    actualCash: number;
+    actualFloat: number;
+    actualTotal: number;
+    cashDifference: number;
+    floatDifference: number;
+    totalDifference: number;
+    material: boolean;
+    documentedAdjustment: boolean;
+  };
+  reconciliationFlags?: Array<{
+    id: string;
+    businessDate: string;
+    sourceBusinessDate: string;
+    expectedCash: number;
+    expectedFloat: number;
+    actualCash: number;
+    actualFloat: number;
+    difference: number;
+    status: string;
+    reason: string;
+    resolutionNote: string | null;
+    createdAt: string;
+  }>;
   openingMomoFloat: number;
   openingCash: number;
   debtsCollected: number;
@@ -113,6 +167,12 @@ export default function DailyAccountFormPage() {
   const [airtimeSold, setAirtimeSold] = useState(0);
   const [reconciliationNote, setReconciliationNote] = useState("");
   const [openingAdjustmentReason, setOpeningAdjustmentReason] = useState("");
+  const [openingCashAdded, setOpeningCashAdded] = useState(0);
+  const [openingFloatAdded, setOpeningFloatAdded] = useState(0);
+  const [openingCashWithdrawn, setOpeningCashWithdrawn] = useState(0);
+  const [openingFloatWithdrawn, setOpeningFloatWithdrawn] = useState(0);
+  const [openingFloatAdjustmentNote, setOpeningFloatAdjustmentNote] = useState("");
+  const [openingAdjustmentReference, setOpeningAdjustmentReference] = useState("");
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [ledgerSummary, setLedgerSummary] = useState<LedgerSummary | null>(null);
 
@@ -133,6 +193,12 @@ export default function DailyAccountFormPage() {
       airtimeSold,
       reconciliationNote,
       openingAdjustmentReason,
+      openingCashAdded,
+      openingFloatAdded,
+      openingCashWithdrawn,
+      openingFloatWithdrawn,
+      openingFloatAdjustmentNote,
+      openingAdjustmentReference,
       expenses,
     },
     restore: (draft) => {
@@ -147,6 +213,12 @@ export default function DailyAccountFormPage() {
         airtimeSold?: number;
         reconciliationNote?: string;
         openingAdjustmentReason?: string;
+        openingCashAdded?: number;
+        openingFloatAdded?: number;
+        openingCashWithdrawn?: number;
+        openingFloatWithdrawn?: number;
+        openingFloatAdjustmentNote?: string;
+        openingAdjustmentReference?: string;
         expenses?: Expense[];
       };
       // Only apply keys the draft actually contains. A missing property must
@@ -161,6 +233,20 @@ export default function DailyAccountFormPage() {
       if (value.reconciliationNote !== undefined) setReconciliationNote(String(value.reconciliationNote));
       if (value.openingAdjustmentReason !== undefined) {
         setOpeningAdjustmentReason(String(value.openingAdjustmentReason));
+      }
+      if (value.openingCashAdded !== undefined) setOpeningCashAdded(Number(value.openingCashAdded));
+      if (value.openingFloatAdded !== undefined) setOpeningFloatAdded(Number(value.openingFloatAdded));
+      if (value.openingCashWithdrawn !== undefined) {
+        setOpeningCashWithdrawn(Number(value.openingCashWithdrawn));
+      }
+      if (value.openingFloatWithdrawn !== undefined) {
+        setOpeningFloatWithdrawn(Number(value.openingFloatWithdrawn));
+      }
+      if (value.openingFloatAdjustmentNote !== undefined) {
+        setOpeningFloatAdjustmentNote(String(value.openingFloatAdjustmentNote));
+      }
+      if (value.openingAdjustmentReference !== undefined) {
+        setOpeningAdjustmentReference(String(value.openingAdjustmentReference));
       }
       if (Array.isArray(value.expenses)) {
         const restored = value.expenses.map((expense) => ({
@@ -210,6 +296,12 @@ export default function DailyAccountFormPage() {
       setAirtimeSold(Number(detail.totalAirtimeSold));
       setReconciliationNote(detail.reconciliationNote ?? "");
       setOpeningAdjustmentReason(detail.openingAdjustmentReason ?? "");
+      setOpeningCashAdded(Number(detail.openingCashAdded ?? 0));
+      setOpeningFloatAdded(Number(detail.openingFloatAdded ?? 0));
+      setOpeningCashWithdrawn(Number(detail.openingCashWithdrawn ?? 0));
+      setOpeningFloatWithdrawn(Number(detail.openingFloatWithdrawn ?? 0));
+      setOpeningFloatAdjustmentNote(detail.openingFloatAdjustmentNote ?? "");
+      setOpeningAdjustmentReference(detail.openingAdjustmentReference ?? "");
       setExpenses(
         (detail.expenses ?? []).map((expense) => ({
           description: expense.description,
@@ -284,20 +376,42 @@ export default function DailyAccountFormPage() {
   // same threshold and the same helper, so the requirement appears beside the
   // right field while the agent types instead of only after a round-trip.
   const openingDifference = account?.openingDifference ?? null;
-  const liveOpeningMaterial = openingDifference
-    ? openingDifferenceIsMaterial(
-        { cash: openingCash, float: openingMomoFloat },
-        {
+  const liveAdjustments = normalizeOpeningAdjustments({
+    cashAdded: openingCashAdded,
+    floatAdded: openingFloatAdded,
+    cashWithdrawn: openingCashWithdrawn,
+    floatWithdrawn: openingFloatWithdrawn,
+  });
+  const liveOpening = reconcileOpening({
+    previous: openingDifference
+      ? {
           cash: openingDifference.previousClosingCash,
           float: openingDifference.previousClosingMomoFloat,
+          businessDate: openingDifference.previousBusinessDate,
         }
-      )
-    : false;
+      : null,
+    adjustments: liveAdjustments,
+    actualCash: openingCash,
+    actualFloat: openingMomoFloat,
+  });
+  const liveOpeningMaterial = liveOpening.material;
+  const liveAdjustmentNoteMissing = isOpeningAdjustmentNoteMissing(
+    liveAdjustments,
+    openingFloatAdjustmentNote
+  );
   // Required before submission only. Saving a draft is never blocked by it.
   const openingExplanationMissing = isOpeningExplanationMissing(
     liveOpeningMaterial,
     openingAdjustmentReason
   );
+  const reportIsLate =
+    account?.lateEntry ??
+    (account
+      ? isLateEntry({
+          businessDate: account.businessDate,
+          createdAt: account.createdAt,
+        })
+      : false);
 
   function focusOpeningReason() {
     // The confirmation dialog restores focus to its trigger while it unmounts.
@@ -326,6 +440,12 @@ export default function DailyAccountFormPage() {
     formData.set("totalAirtimeSold", String(airtimeSold));
     formData.set("reconciliationNote", reconciliationNote.trim());
     formData.set("openingAdjustmentReason", openingAdjustmentReason.trim());
+    formData.set("openingCashAdded", String(openingCashAdded));
+    formData.set("openingFloatAdded", String(openingFloatAdded));
+    formData.set("openingCashWithdrawn", String(openingCashWithdrawn));
+    formData.set("openingFloatWithdrawn", String(openingFloatWithdrawn));
+    formData.set("openingFloatAdjustmentNote", openingFloatAdjustmentNote.trim());
+    formData.set("openingAdjustmentReference", openingAdjustmentReference.trim());
     formData.set(
       "expenses",
       JSON.stringify(
@@ -374,7 +494,7 @@ export default function DailyAccountFormPage() {
       } else {
         setSaveFailed(true);
         setSaveError(saved.error || "");
-        if (saved.error && /opening balance differs/i.test(saved.error)) {
+        if (saved.error && /opening balance differs|float adjustment/i.test(saved.error)) {
           focusOpeningReason();
         }
       }
@@ -397,6 +517,14 @@ export default function DailyAccountFormPage() {
     setSubmitting(true);
     setError("");
     try {
+      if (liveAdjustmentNoteMissing) {
+        setError(
+          `You recorded a management float adjustment. Enter the reason for the adjustment (at least ${OPENING_ADJUSTMENT_NOTE_MIN_LENGTH} characters) before submitting. This is not the shortage explanation.`
+        );
+        setConfirmOpen(false);
+        focusOpeningReason();
+        return;
+      }
       if (openingExplanationMissing) {
         setError(OPENING_EXPLANATION_REFUSAL);
         setConfirmOpen(false);
@@ -506,16 +634,56 @@ export default function DailyAccountFormPage() {
           <ArrowLeft size={15} aria-hidden /> Back to dashboard
         </button>
         <MomoLedgerPanel accountId={account.id} status={account.status} />
+        {account.reconciliationFlags && account.reconciliationFlags.length > 0 && (
+          <section
+            className="rounded-2xl border border-amber-300 bg-amber-50 p-4"
+            aria-labelledby="saved-reconciliation-flags-heading"
+          >
+            <h2
+              id="saved-reconciliation-flags-heading"
+              className="text-sm font-bold text-amber-950"
+            >
+              Reconciliation with a later-entered day
+            </h2>
+            <p className="mt-1 text-sm text-amber-900">
+              An earlier day was entered after this report. This report&rsquo;s submitted
+              figures are unchanged.
+            </p>
+            <ul className="mt-2 space-y-2 text-xs text-amber-950">
+              {account.reconciliationFlags.map((flag) => (
+                <li key={flag.id} className="rounded-lg border border-amber-200 bg-white/70 p-2.5">
+                  <p className="font-semibold">
+                    {formatDate(flag.sourceBusinessDate)} close vs this opening · difference{" "}
+                    <CediAmount amount={flag.difference} showSign />
+                  </p>
+                  <p className="mt-0.5 font-medium text-amber-800">
+                    <span className="capitalize">Status: {flag.status}</span>
+                    {flag.resolutionNote ? ` · ${flag.resolutionNote}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[var(--shadow-card)]">
           <div className="bg-brand-900 px-5 py-5 text-white sm:px-7">
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-gold-300">
               Daily account
             </p>
-            <h1 className="mt-1 text-xl font-bold sm:text-2xl">
+            <h1 className="mt-1 flex flex-wrap items-center gap-2 text-xl font-bold sm:text-2xl">
               {formatDate(account.businessDate)}
+              {reportIsLate && <span className="badge badge-amber">Entered late</span>}
             </h1>
             <p className="mt-1 text-sm text-brand-200">
               {account.location.name} · {account.status}
+            </p>
+            <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-brand-200">
+              <span>
+                Entered {new Date(account.createdAt ?? account.businessDate).toLocaleString("en-GB")}
+              </span>
+              {account.submittedAt && (
+                <span>Submitted {new Date(account.submittedAt).toLocaleString("en-GB")}</span>
+              )}
             </p>
           </div>
           <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-7">
@@ -618,10 +786,20 @@ export default function DailyAccountFormPage() {
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-gold-300">
               MoMo daily closing
             </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight">
+            <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">
               {formatDate(account.businessDate)}
+              {reportIsLate && <span className="badge badge-amber">Entered late</span>}
             </h1>
             <p className="mt-1 text-sm text-brand-200">{account.location.name}</p>
+            <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-brand-200">
+              <span>
+                Entered {new Date(account.createdAt ?? account.businessDate).toLocaleString("en-GB")}
+              </span>
+              {reportIsLate && <span>Business date kept as recorded</span>}
+              {account.submittedAt && (
+                <span>Submitted {new Date(account.submittedAt).toLocaleString("en-GB")}</span>
+              )}
+            </p>
           </div>
           <div className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm">
             <CheckCircle2 size={16} className="text-gold-300" aria-hidden />
@@ -660,6 +838,46 @@ export default function DailyAccountFormPage() {
             {saving ? "Retrying…" : "Retry save"}
           </button>
         </Notice>
+      )}
+      {account.reconciliationFlags && account.reconciliationFlags.length > 0 && (
+        <section
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-4"
+          aria-labelledby="reconciliation-flags-heading"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 flex-none text-amber-700" size={20} aria-hidden />
+            <div className="min-w-0">
+              <h2 id="reconciliation-flags-heading" className="text-sm font-bold text-amber-950">
+                Reconciliation with a later-entered day
+              </h2>
+              <p className="mt-1 text-sm text-amber-900">
+                An earlier business day was entered after this report. Its closing figures
+                differ from this report&rsquo;s opening. This report has not been changed;
+                management will review the difference.
+              </p>
+              <ul className="mt-2 space-y-2 text-xs text-amber-950">
+                {account.reconciliationFlags.map((flag) => (
+                  <li key={flag.id} className="rounded-lg border border-amber-200 bg-white/70 p-2.5">
+                    <p className="font-semibold">
+                      {formatDate(flag.sourceBusinessDate)} close vs this opening · difference{" "}
+                      <CediAmount amount={flag.difference} showSign />
+                    </p>
+                    <p className="mt-0.5 text-amber-800">
+                      Expected opening cash <CediAmount amount={flag.expectedCash} /> · E-cash{" "}
+                      <CediAmount amount={flag.expectedFloat} />. Recorded opening cash{" "}
+                      <CediAmount amount={flag.actualCash} /> · E-cash{" "}
+                      <CediAmount amount={flag.actualFloat} />.
+                    </p>
+                    <p className="mt-0.5 font-medium text-amber-800">
+                      <span className="capitalize">Status: {flag.status}</span>
+                      {flag.resolutionNote ? ` · ${flag.resolutionNote}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
       )}
       <DraftIndicator
         status={dailyDraft.status}
@@ -719,100 +937,245 @@ export default function DailyAccountFormPage() {
                 <CediAmount amount={result.openingTotal} />
               </span>
             </div>
-            <div className="mx-4 mb-4 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-3 sm:mx-5 sm:mb-5">
-              <p className="text-xs font-semibold text-indigo-900">
-                Opening source:{" "}
-                {account.openingBalanceSource === "carried"
-                  ? "carried from the last reviewed close"
-                  : account.openingBalanceSource === "manual_adjusted"
-                    ? "manually adjusted — explanation required"
-                    : "entered manually"}
-              </p>
-              {openingDifference ? (
-                <dl className="mt-2 space-y-1 text-[11px] text-indigo-900">
-                  <div className="flex items-center justify-between gap-2">
-                    <dt>
-                      Previous close ({formatDate(openingDifference.previousBusinessDate)})
-                    </dt>
-                    <dd className="font-semibold tnum">
-                      <CediAmount amount={openingDifference.previousClosingTotal} />
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt>Today&rsquo;s opening (cash + E-cash)</dt>
-                    <dd className="font-semibold tnum">
-                      <CediAmount amount={result.openingTotal} />
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt>Difference</dt>
-                    <dd
-                      className={`font-semibold tnum ${liveOpeningMaterial ? "text-amber-800" : "text-indigo-900"}`}
-                    >
-                      <CediAmount
-                        amount={result.openingTotal - openingDifference.previousClosingTotal}
-                        showSign
+            <div className="mx-4 mb-4 space-y-3 sm:mx-5 sm:mb-5">
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-3">
+                <p className="text-xs font-semibold text-indigo-900">
+                  Opening source:{" "}
+                  {account.openingBalanceSource === "carried"
+                    ? "carried from the last reviewed close"
+                    : account.openingBalanceSource === "manual_adjusted"
+                      ? "manually entered with a documented adjustment or difference"
+                      : "entered manually"}
+                </p>
+
+                <details
+                  className="mt-2 rounded-lg border border-indigo-200 bg-white/80"
+                  open={hasOpeningAdjustments(liveAdjustments)}
+                >
+                  <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-indigo-900">
+                    Management float adjustment (optional)
+                  </summary>
+                  <div className="border-t border-indigo-100 p-3">
+                    <p className="text-[11px] text-indigo-900">
+                      Did management add, collect or change your working float before you
+                      started business today? Record it here. It explains your opening
+                      balance; an authorised adjustment is not a shortage.
+                    </p>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      <MoneyField
+                        id="opening-cash-added"
+                        label="Physical cash added"
+                        value={openingCashAdded}
+                        onChange={setOpeningCashAdded}
+                        hint="Extra physical cash management gave you."
+                        tone="indigo"
+                        nested
                       />
-                    </dd>
+                      <MoneyField
+                        id="opening-float-added"
+                        label="E-cash added"
+                        value={openingFloatAdded}
+                        onChange={setOpeningFloatAdded}
+                        hint="Extra MoMo float management gave you."
+                        tone="indigo"
+                        nested
+                      />
+                      <MoneyField
+                        id="opening-cash-withdrawn"
+                        label="Physical cash collected"
+                        value={openingCashWithdrawn}
+                        onChange={setOpeningCashWithdrawn}
+                        hint="Physical cash management collected or withdrew."
+                        tone="indigo"
+                        nested
+                      />
+                      <MoneyField
+                        id="opening-float-withdrawn"
+                        label="E-cash collected"
+                        value={openingFloatWithdrawn}
+                        onChange={setOpeningFloatWithdrawn}
+                        hint="E-cash management collected or withdrew."
+                        tone="indigo"
+                        nested
+                      />
+                    </div>
+                    <label
+                      htmlFor="opening-float-adjustment-note"
+                      className="mt-3 block text-xs font-semibold text-indigo-900"
+                    >
+                      Reason for the adjustment
+                      {hasOpeningAdjustments(liveAdjustments) && (
+                        <span className="ml-1 font-bold text-amber-800">(required to submit)</span>
+                      )}
+                    </label>
+                    <textarea
+                      id="opening-float-adjustment-note"
+                      rows={2}
+                      maxLength={500}
+                      aria-required={hasOpeningAdjustments(liveAdjustments)}
+                      aria-invalid={liveAdjustmentNoteMissing}
+                      aria-describedby="opening-float-adjustment-help"
+                      value={openingFloatAdjustmentNote}
+                      onChange={(event) => setOpeningFloatAdjustmentNote(event.target.value)}
+                      placeholder="For example: management collected GH₵500 of yesterday's cash."
+                      className={`mt-1 w-full ${liveAdjustmentNoteMissing ? "!border-red-400" : ""}`}
+                    />
+                    <p id="opening-float-adjustment-help" className="mt-1 text-[11px] text-indigo-800">
+                      This records what management did before trading began. It is not the
+                      opening discrepancy explanation and it is not the closing shortage
+                      explanation.
+                    </p>
+                    <label
+                      htmlFor="opening-adjustment-reference"
+                      className="mt-2 block text-xs font-semibold text-indigo-900"
+                    >
+                      Management reference (optional)
+                    </label>
+                    <input
+                      id="opening-adjustment-reference"
+                      type="text"
+                      maxLength={120}
+                      value={openingAdjustmentReference}
+                      onChange={(event) => setOpeningAdjustmentReference(event.target.value)}
+                      placeholder="Reference, note or confirmation number"
+                      className="mt-1 w-full"
+                    />
+                    {liveAdjustmentNoteMissing && (
+                      <p className="mt-1 text-[11px] font-semibold text-amber-800" role="status">
+                        Add at least {OPENING_ADJUSTMENT_NOTE_MIN_LENGTH} characters explaining
+                        the adjustment to submit. You can still save this day as a draft.
+                      </p>
+                    )}
                   </div>
-                  {openingDifference.previousStatus !== "reviewed" && (
-                    <p className="pt-1 text-indigo-800">
-                      The previous day is {openingDifference.previousStatus}, so its close is a
-                      reference only and cannot be carried forward automatically.
+                </details>
+              </div>
+
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-3">
+                <p className="text-xs font-semibold text-indigo-900">
+                  Opening reconciliation breakdown
+                </p>
+                {liveOpening.hasPrior ? (
+                  <dl className="mt-2 space-y-1 text-[11px] text-indigo-900">
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="min-w-0 break-words">
+                        Previous close
+                        {liveOpening.previousBusinessDate
+                          ? ` (${formatDate(liveOpening.previousBusinessDate)})`
+                          : ""}
+                        <span className="block text-indigo-700">
+                          Cash <CediAmount amount={liveOpening.previousCash} /> · E-cash{" "}
+                          <CediAmount amount={liveOpening.previousFloat} />
+                        </span>
+                      </dt>
+                      <dd className="flex-none font-semibold tnum">
+                        <CediAmount amount={liveOpening.previousTotal} />
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="min-w-0 break-words">+ Added by management</dt>
+                      <dd className="flex-none font-semibold tnum">
+                        <CediAmount amount={liveOpening.additionsTotal} />
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="min-w-0 break-words">− Collected by management</dt>
+                      <dd className="flex-none font-semibold tnum">
+                        <CediAmount amount={liveOpening.withdrawalsTotal} />
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 border-t border-indigo-200 pt-1">
+                      <dt className="min-w-0 break-words">Expected opening (cash + E-cash)</dt>
+                      <dd className="flex-none font-semibold tnum">
+                        <CediAmount amount={liveOpening.expectedTotal} />
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="min-w-0 break-words">Actual opening (cash + E-cash)</dt>
+                      <dd className="flex-none font-semibold tnum">
+                        <CediAmount amount={liveOpening.actualTotal} />
+                      </dd>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="min-w-0 break-words">Remaining unexplained difference</dt>
+                      <dd
+                        className={`flex-none font-bold tnum ${liveOpeningMaterial ? "text-amber-800" : "text-emerald-800"}`}
+                      >
+                        <CediAmount amount={liveOpening.totalDifference} showSign />
+                      </dd>
+                    </div>
+                    {liveOpening.previousBusinessDate &&
+                      account.openingDifference?.previousStatus !== "reviewed" && (
+                        <p className="pt-1 text-indigo-800">
+                          The previous day is {account.openingDifference?.previousStatus}, so
+                          its close is a reference only and cannot be carried forward
+                          automatically.
+                        </p>
+                      )}
+                  </dl>
+                ) : (
+                  <p className="mt-2 text-[11px] text-indigo-800">
+                    There is no earlier close for this branch, so this is the first opening
+                    balance. Additions and collections are still recorded for the audit trail.
+                  </p>
+                )}
+                {liveOpening.hasPrior &&
+                  liveOpening.documentedAdjustment &&
+                  !liveOpeningMaterial && (
+                    <p className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
+                      The documented management adjustment explains the opening position. This
+                      is not a shortage and no discrepancy explanation is needed.
                     </p>
                   )}
-                </dl>
-              ) : (
-                <p className="mt-2 text-[11px] text-indigo-800">
-                  There is no earlier close for this branch, so this is the first opening balance.
-                </p>
-              )}
-              {account.openingAdjustmentReason && !openingExplanationMissing && (
-                <p className="mt-1 text-[11px] text-indigo-900">
-                  Saved explanation: {account.openingAdjustmentReason}
-                </p>
-              )}
-              <label
-                htmlFor="opening-adjustment-reason"
-                className="mt-2 block text-xs font-semibold text-indigo-900"
-              >
-                Opening balance difference explanation
                 {liveOpeningMaterial && (
-                  <span className="ml-1 font-bold text-amber-800">(required to submit)</span>
+                  <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-900">
+                    After accounting for documented adjustments, GH₵
+                    {Math.abs(liveOpening.totalDifference).toFixed(2)} is still unexplained.
+                    Explain the remaining difference below before submitting.
+                  </p>
                 )}
-              </label>
-              <textarea
-                id="opening-adjustment-reason"
-                rows={2}
-                maxLength={500}
-                aria-required={liveOpeningMaterial}
-                aria-invalid={openingExplanationMissing}
-                aria-describedby="opening-adjustment-help"
-                value={openingAdjustmentReason}
-                onChange={(event) => {
-                  setOpeningAdjustmentReason(event.target.value);
-                  if (saveFailed && /opening balance/i.test(saveError)) {
-                    setSaveFailed(false);
-                    setSaveError("");
-                  }
-                }}
-                placeholder="Explain any difference from the previous close (at least 10 characters)."
-                className={`mt-1 w-full ${openingExplanationMissing ? "!border-red-400" : ""}`}
-              />
-              <p id="opening-adjustment-help" className="mt-1 text-[11px] text-indigo-800">
-                This explains the <strong>start of the day</strong>: why today&rsquo;s opening
-                balance differs from yesterday&rsquo;s recorded close. It is not the shortage
-                explanation. A reviewed, balanced previous close is carried forward
-                automatically; if your opening differs from it by GH₵1.00 or more, explain it
-                here. It is required before you submit, never before you save, and it is saved
-                with the day for the administrator.
-              </p>
-              {openingExplanationMissing && (
-                <p className="mt-1 text-[11px] font-semibold text-amber-800" role="status">
-                  Add at least {OPENING_EXPLANATION_MIN_LENGTH} characters explaining the
-                  difference to submit. You can still save this day as a draft without it.
+              </div>
+
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-3">
+                <label
+                  htmlFor="opening-adjustment-reason"
+                  className="block text-xs font-semibold text-indigo-900"
+                >
+                  Opening balance discrepancy explanation
+                  {liveOpeningMaterial && (
+                    <span className="ml-1 font-bold text-amber-800">(required to submit)</span>
+                  )}
+                </label>
+                <textarea
+                  id="opening-adjustment-reason"
+                  rows={2}
+                  maxLength={500}
+                  aria-required={liveOpeningMaterial}
+                  aria-invalid={openingExplanationMissing}
+                  aria-describedby="opening-adjustment-help"
+                  value={openingAdjustmentReason}
+                  onChange={(event) => {
+                    setOpeningAdjustmentReason(event.target.value);
+                    if (saveFailed && /opening balance/i.test(saveError)) {
+                      setSaveFailed(false);
+                      setSaveError("");
+                    }
+                  }}
+                  placeholder="Explain the remaining difference from the previous close (at least 10 characters)."
+                  className={`mt-1 w-full ${openingExplanationMissing ? "!border-red-400" : ""}`}
+                />
+                <p id="opening-adjustment-help" className="mt-1 text-[11px] text-indigo-800">
+                  Your opening balance differs from the previous recorded closing balance after
+                  accounting for documented adjustments. Explain the remaining difference. This
+                  is not the closing shortage explanation. Required before you submit, never
+                  before you save.
                 </p>
-              )}
+                {openingExplanationMissing && (
+                  <p className="mt-1 text-[11px] font-semibold text-amber-800" role="status">
+                    Add at least {OPENING_EXPLANATION_MIN_LENGTH} characters explaining the
+                    difference to submit. You can still save this day as a draft without it.
+                  </p>
+                )}
+              </div>
             </div>
           </section>
 
@@ -1125,10 +1488,12 @@ export default function DailyAccountFormPage() {
                 }
               />
               <p className="form-hint">
-                This explains the <strong>closing totals</strong>: what happened to money missing at
-                the close. It is not the opening balance explanation, which belongs in the Opening
-                balances (start of day) card. This explanation is saved with the reconciliation and
-                shown to the administrator.
+                Your actual closing balance is <CediAmount amount={result.actualClosing} /> against
+                an opening capital of <CediAmount amount={result.openingTotal} />. This explains
+                the <strong>closing totals</strong>: what happened to money missing at the close.
+                It is not the opening balance explanation, which belongs in the Opening balances
+                (start of day) card, and it cannot be used to satisfy that requirement. This
+                explanation is saved with the reconciliation and shown to the administrator.
               </p>
             </div>
           </section>

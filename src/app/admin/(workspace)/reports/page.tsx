@@ -11,6 +11,7 @@ import Link from "next/link";
 import CediAmount from "@/components/CediAmount";
 import { resolveStoredDifference } from "@/lib/momo-reconciliation";
 import { buildCsv } from "@/lib/csv";
+import DailyReportingControls from "@/components/momo/DailyReportingControls";
 
 interface Account {
   id: string; businessDate: Date; status: string; submittedAt?: Date | null;
@@ -83,6 +84,8 @@ export default function ReportsPage() {
         <div><h1 className="text-2xl font-bold text-slate-900">Reports</h1><p className="text-slate-500 mt-1">Daily closing accountability for every MoMo location</p></div>
         <button onClick={handleExportCSV} className="btn btn-secondary btn-sm" disabled={accounts.length === 0}>📥 Export CSV</button>
       </div>
+
+      <DailyReportingControls locations={locations} />
 
       <div className="card mb-6">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

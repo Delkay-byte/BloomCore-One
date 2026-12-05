@@ -6,6 +6,7 @@ import { useState } from "react";
 import {
   ArrowRight,
   CalendarCheck2,
+  CalendarDays,
   CheckCircle2,
   ClipboardList,
   MapPin,
@@ -13,17 +14,20 @@ import {
 } from "lucide-react";
 import CediAmount from "@/components/CediAmount";
 import OfflineMomoCapture from "@/components/OfflineMomoCapture";
+import DailyReportingTimeline from "@/components/momo/DailyReportingTimeline";
 
 import Notice from "@/components/ui/Notice";
 import { useRedirectHandler } from "@/hooks/useRedirectHandler";
 import { createDailyAccount } from "@/lib/actions/daily-account.actions";
 import { resolveStoredDifference } from "@/lib/momo-reconciliation";
-import { formatDate, getDailyQuote, getGreeting, getTodayString } from "@/lib/utils";
+import { formatDate, getDailyQuote, getGreeting } from "@/lib/utils";
+import { ghanaBusinessDate, isLateEntry } from "@/lib/momo-daily-reporting";
 
 export interface DailyAccountView {
   id: string;
   businessDate: string;
   status: string;
+  createdAt: string;
   updatedAt: string;
   calculatedDifference: number;
   differenceStatus: string;
@@ -59,22 +63,36 @@ export default function WorkerDashboardClient({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [quote] = useState(() => getDailyQuote("momo"));
+  // The server validates the date again; this only drives the form.
+  const today = ghanaBusinessDate();
+  const [businessDate, setBusinessDate] = useState(today);
 
-  const todayAccount = accounts.find(
-    (account) => account.businessDate.slice(0, 10) === getTodayString()
+  const selectedAccount = accounts.find(
+    (account) => account.businessDate.slice(0, 10) === businessDate
   );
+  const isPreviousDate = businessDate < today;
 
   async function handleCreateAccount() {
-    if (!locationId) return;
+    if (!locationId || !businessDate) return;
+    if (businessDate > today) {
+      setError("You cannot enter a report for a future business date.");
+      return;
+    }
     setCreating(true);
     setError("");
     try {
-      const result = await createDailyAccount(locationId, getTodayString());
+      const result = await createDailyAccount(locationId, businessDate);
       if (result.success) {
         const account = result.data as { id: string };
         router.push(`/worker/daily/${account.id}`);
       } else {
-        setError(result.error || "Failed to open today's account");
+        // An existing report is offered instead of creating a duplicate.
+        const existingId = (result.data as { existingId?: string } | undefined)?.existingId;
+        if (existingId) {
+          router.push(`/worker/daily/${existingId}`);
+          return;
+        }
+        setError(result.error || "Failed to open the daily account");
       }
     } catch (err) {
       if (handleRedirect(err, setError, "An unexpected error occurred")) return;
@@ -111,10 +129,10 @@ export default function WorkerDashboardClient({
       <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Today&apos;s account</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Daily account</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Record your opening balances, itemised expenses, commission and debts
-              collected, then count your closing cash and E-cash before submitting.
+              Record opening balances, expenses, commission and debts collected, then count
+              closing cash and E-cash. You can also report a previous business day you missed.
             </p>
           </div>
           <span className="hidden rounded-full bg-brand-50 p-2 text-brand-700 sm:block">
@@ -122,30 +140,74 @@ export default function WorkerDashboardClient({
           </span>
         </div>
 
-        {todayAccount ? (
+        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <div>
+            <label htmlFor="business-date" className="form-label">
+              Business date
+            </label>
+            <div className="relative">
+              <span
+                className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                aria-hidden
+              >
+                <CalendarDays size={16} />
+              </span>
+              <input
+                id="business-date"
+                type="date"
+                className="w-full with-leading-icon"
+                value={businessDate}
+                max={today}
+                onChange={(event) => {
+                  setBusinessDate(event.target.value);
+                  setError("");
+                }}
+                aria-describedby="business-date-help"
+              />
+            </div>
+            <p id="business-date-help" className="mt-1 text-xs text-slate-500">
+              Choose today, or an earlier day you were unable to record. Future dates are not
+              allowed.
+            </p>
+          </div>
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            Today is <span className="font-semibold text-slate-800">{formatDate(today)}</span>
+          </p>
+        </div>
+
+        {isPreviousDate && (
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            You are entering a report for an earlier business date. The figures will belong to
+            that day, while the system records the real time you entered and submitted it.
+          </p>
+        )}
+
+        {selectedAccount ? (
           <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className={statusBadge(todayAccount.status).className}>
-                  {statusBadge(todayAccount.status).label}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={statusBadge(selectedAccount.status).className}>
+                  {statusBadge(selectedAccount.status).label}
                 </span>
-                <span className="text-sm text-slate-500">{formatDate(todayAccount.businessDate)}</span>
+                <span className="text-sm text-slate-500">
+                  {formatDate(selectedAccount.businessDate)}
+                </span>
               </div>
-              {todayAccount.status === "draft" && (
-                <Link href={`/worker/daily/${todayAccount.id}`} className="btn btn-primary btn-sm">
-                  Continue account <ArrowRight size={14} aria-hidden />
-                </Link>
-              )}
+              <Link href={`/worker/daily/${selectedAccount.id}`} className="btn btn-primary btn-sm">
+                {selectedAccount.status === "draft" ? "Continue report" : "View report"}{" "}
+                <ArrowRight size={14} aria-hidden />
+              </Link>
             </div>
-            {todayAccount.status !== "draft" ? (
+            {selectedAccount.status !== "draft" ? (
               <div className="mt-3 flex items-center gap-2 text-sm text-emerald-800">
                 <CheckCircle2 size={16} aria-hidden />
-                Today&apos;s account has been submitted. Your administrator can now review it.
+                This day has been submitted. Your administrator can now review it.
               </div>
             ) : (
               <div className="mt-3 flex items-center gap-2 text-sm text-amber-800">
                 <ClipboardList size={16} aria-hidden />
-                Draft saved. Finish entering balances and submit when your cash and float are counted.
+                Draft saved. Finish entering balances and submit when your cash and float are
+                counted.
               </div>
             )}
           </div>
@@ -161,7 +223,9 @@ export default function WorkerDashboardClient({
           <div className="mt-4 flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center">
             <PlayCircle size={26} className="text-brand-600" aria-hidden />
             <div>
-              <p className="font-medium text-slate-800">No account opened for today</p>
+              <p className="font-medium text-slate-800">
+                No report for {formatDate(businessDate)}
+              </p>
               <p className="text-sm text-slate-500">
                 Start now and your progress saves as a draft automatically.
               </p>
@@ -170,7 +234,7 @@ export default function WorkerDashboardClient({
               type="button"
               onClick={handleCreateAccount}
               className="btn btn-primary"
-              disabled={creating}
+              disabled={creating || !businessDate}
               aria-busy={creating}
             >
               {creating ? (
@@ -178,7 +242,7 @@ export default function WorkerDashboardClient({
                   <span className="spinner" aria-hidden /> Opening…
                 </>
               ) : (
-                "Start daily account"
+                `Start report for ${formatDate(businessDate)}`
               )}
             </button>
           </div>
@@ -211,6 +275,12 @@ export default function WorkerDashboardClient({
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-slate-800">
                         {formatDate(account.businessDate)}
+                        {isLateEntry({
+                          businessDate: account.businessDate,
+                          createdAt: account.createdAt,
+                        }) && (
+                          <span className="badge badge-amber ml-1.5">Entered late</span>
+                        )}
                       </p>
                       <p className="truncate text-xs text-slate-500">{account.location.name}</p>
                     </div>
@@ -250,6 +320,8 @@ export default function WorkerDashboardClient({
           </ul>
         )}
       </section>
+
+      <DailyReportingTimeline limit={7} />
     </div>
   );
 }

@@ -114,6 +114,7 @@ export async function cleanDatabase() {
     prisma.shift.deleteMany(),
     prisma.tenantOperationalPolicy.deleteMany(),
     prisma.dailyAccountRevision.deleteMany(),
+    prisma.dailyAccountReconciliationFlag.deleteMany(),
     prisma.dailyAccount.deleteMany(),
     prisma.trainingCertificate.deleteMany(),
     prisma.trainingAssessmentAttempt.deleteMany(),

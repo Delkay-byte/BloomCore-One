@@ -185,6 +185,12 @@ input[type="number"] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Date inputs that show a leading icon. The shared control padding above wins
+   over the spacing utility, which would leave the icon sitting on the date. */
+input[type="date"].with-leading-icon {
+  padding-left: 2.25rem;
+}
+
 /* ---------------------------------------------------------------------------
    Buttons
    --------------------------------------------------------------------------- */
