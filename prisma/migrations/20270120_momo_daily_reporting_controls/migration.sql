@@ -57,7 +57,11 @@ CREATE INDEX "DailyAccountReconciliationFlag_affectedAccountId_idx"
     ON "DailyAccountReconciliationFlag"("affectedAccountId");
 
 -- AddForeignKey
+-- tenantId is nullable and the relation is optional, so Prisma's referential
+-- action for this foreign key is SET NULL on delete (the default for an
+-- optional relation). CASCADE here would make the schema drift from
+-- prisma/schema-pg.prisma and delete audit history with a tenant.
 ALTER TABLE "DailyAccountReconciliationFlag"
     ADD CONSTRAINT "DailyAccountReconciliationFlag_tenantId_fkey"
     FOREIGN KEY ("tenantId") REFERENCES "BusinessTenant"("id")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+    ON DELETE SET NULL ON UPDATE CASCADE;

@@ -232,9 +232,11 @@ test.describe("draft persistence", () => {
     // Each explanation field states which rule it answers, so the opening
     // requirement cannot be mistaken for the closing shortage one.
     await expect(
-      page.getByText(/Opening balance difference explanation/)
+      page.getByText(/Opening balance discrepancy explanation/)
     ).toBeVisible();
-    await expect(page.getByText(/It is not the shortage explanation/)).toBeVisible();
+    await expect(
+      page.getByText(/is not the closing shortage explanation/i)
+    ).toBeVisible();
     await expect(
       page.getByText(/It is not the opening balance explanation/)
     ).toBeVisible();
