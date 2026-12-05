@@ -41,7 +41,11 @@ CREATE TABLE "DailyAccountReconciliationFlag" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "DailyAccountReconciliationFlag_affectedAccountId_sourceAccountId_key"
+-- Prisma's own name for this unique index is longer than PostgreSQL's 63-byte
+-- identifier limit, so the server truncates it. The name below is the exact
+-- truncated form Prisma expects; using the untruncated name makes a schema
+-- drift check report a rename.
+CREATE UNIQUE INDEX "DailyAccountReconciliationFlag_affectedAccountId_sourceAcco_key"
     ON "DailyAccountReconciliationFlag"("affectedAccountId", "sourceAccountId");
 
 -- CreateIndex

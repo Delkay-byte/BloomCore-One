@@ -235,7 +235,7 @@ test.describe("draft persistence", () => {
       page.getByText(/Opening balance discrepancy explanation/)
     ).toBeVisible();
     await expect(
-      page.getByText(/is not the closing shortage explanation/i)
+      page.getByText(/is not the closing shortage explanation/i).first()
     ).toBeVisible();
     await expect(
       page.getByText(/It is not the opening balance explanation/)
