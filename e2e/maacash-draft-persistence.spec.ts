@@ -231,12 +231,19 @@ test.describe("draft persistence", () => {
 
     // Each explanation field states which rule it answers, so the opening
     // requirement cannot be mistaken for the closing shortage one.
+    //
+    // The same sentence also appears inside the optional management float
+    // adjustment disclosure, which is collapsed when no adjustment exists.
+    // Assert the opening field's own help text so the check is about the
+    // visible explanation and does not depend on that disclosure being open.
     await expect(
       page.getByText(/Opening balance discrepancy explanation/)
     ).toBeVisible();
-    await expect(
-      page.getByText(/is not the closing shortage explanation/i).first()
-    ).toBeVisible();
+    const openingExplanationHelp = page.locator("#opening-adjustment-help");
+    await expect(openingExplanationHelp).toBeVisible();
+    await expect(openingExplanationHelp).toContainText(
+      /is not the closing shortage explanation/i
+    );
     await expect(
       page.getByText(/It is not the opening balance explanation/)
     ).toBeVisible();
