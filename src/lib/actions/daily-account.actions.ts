@@ -37,13 +37,26 @@ import {
   latestPriorDailyAccount,
   resolveOpeningCarryForward,
 } from "@/lib/momo-ledger-service";
-import { openingDifferenceIsMaterial } from "@/lib/momo-ledger";
 import {
   DAILY_ACCOUNT_RULES,
   OPENING_EXPLANATION_MAX_LENGTH,
   OPENING_EXPLANATION_REFUSAL,
+  OPENING_FLOAT_ADJUSTMENT_REFUSAL,
   isOpeningExplanationMissing,
 } from "@/lib/opening-balance";
+import {
+  OPENING_ADJUSTMENT_NOTE_MAX_LENGTH,
+  compareHistoricalCloseWithNextOpening,
+  ghanaBusinessDate,
+  hasOpeningAdjustments,
+  isFutureBusinessDate,
+  isLateEntry,
+  isOpeningAdjustmentNoteMissing,
+  normalizeOpeningAdjustments,
+  parseBusinessDate,
+  reconcileOpening,
+  type OpeningAdjustments,
+} from "@/lib/momo-daily-reporting";
 import { revalidatePath } from "next/cache";
 
 export interface ActionResponse {
@@ -176,7 +189,24 @@ export async function createDailyAccount(
     return { success: false, error: "This location is not active" };
   }
 
-  const dateObj = new Date(businessDate + "T00:00:00.000Z");
+  // The business date is chosen by the agent, but the server is the boundary:
+  // it must be a real calendar date and can never be in the future. A previous
+  // date is deliberately allowed so an interrupted agent can report it later;
+  // the actual creation and submission timestamps stay in real time.
+  const dateObj = parseBusinessDate(businessDate);
+  if (!dateObj) {
+    return {
+      success: false,
+      error: "Enter a valid business date in the form YYYY-MM-DD.",
+    };
+  }
+  if (isFutureBusinessDate(dateObj)) {
+    return {
+      success: false,
+      error: "You cannot enter a report for a future business date.",
+    };
+  }
+
   const existing = await db.dailyAccount.findFirst({
     where: {
       locationId,
@@ -188,7 +218,11 @@ export async function createDailyAccount(
   if (existing) {
     return {
       success: false,
-      error: "A daily account already exists for this location and date",
+      error:
+        existing.status === "draft"
+          ? "A report already exists for this date. Open it to continue where you left off."
+          : "A report already exists for this date. Open it to review the submitted figures.",
+      data: { existingId: existing.id, existingStatus: existing.status },
     };
   }
 
@@ -215,9 +249,11 @@ export async function createDailyAccount(
       },
     });
 
+    const late = isLateEntry({ businessDate: dateObj, createdAt: created.createdAt });
     await createAuditLogTx(tx, {
       userId: ctx.userId,
       tenantId: ctx.tenantId,
+      branchId: locationId,
       action: "daily_account.created",
       entityType: "daily_account",
       entityId: created.id,
@@ -227,8 +263,28 @@ export async function createDailyAccount(
         openingBalanceSource: created.openingBalanceSource,
         carriedFromAccountId: carry.sourceAccountId,
         carryReason: carry.reason,
+        lateEntry: late,
+        createdOn: ghanaBusinessDate(created.createdAt),
       },
     });
+
+    if (late) {
+      // A distinct event for a historical entry, so management can find late
+      // reporting without inferring it from two timestamps.
+      await createAuditLogTx(tx, {
+        userId: ctx.userId,
+        tenantId: ctx.tenantId,
+        branchId: locationId,
+        action: "daily_account.historical_entry_created",
+        entityType: "daily_account",
+        entityId: created.id,
+        details: {
+          businessDate,
+          createdOn: ghanaBusinessDate(created.createdAt),
+          reportStatus: created.status,
+        },
+      });
+    }
 
     return created;
   });
@@ -302,13 +358,25 @@ export async function saveDailyAccount(
     otherIncome: 0,
     closingMomoFloat: moneyField("closingMomoFloat"),
     closingCash: moneyField("closingCash"),
+    // Management float adjustment, per pocket. A field the client does not post
+    // yet is treated as zero, so an older form stays valid.
+    openingCashAdded: optionalMoneyField("openingCashAdded"),
+    openingFloatAdded: optionalMoneyField("openingFloatAdded"),
+    openingCashWithdrawn: optionalMoneyField("openingCashWithdrawn"),
+    openingFloatWithdrawn: optionalMoneyField("openingFloatWithdrawn"),
   };
   const reconciliationNote =
     (formData.get("reconciliationNote") as string | null)?.trim() || null;
+  const openingAdjustmentReferenceRaw =
+    (formData.get("openingAdjustmentReference") as string | null)?.trim() ?? "";
+  const openingFloatAdjustmentNoteRaw =
+    (formData.get("openingFloatAdjustmentNote") as string | null)?.trim() ?? "";
 
   const validated = dailyAccountSchema.safeParse({
     ...parsed,
     reconciliationNote: reconciliationNote ?? undefined,
+    openingAdjustmentReference: openingAdjustmentReferenceRaw || undefined,
+    openingFloatAdjustmentNote: openingFloatAdjustmentNoteRaw || undefined,
     businessDate: account.businessDate.toISOString(),
     expenses,
   });
@@ -364,12 +432,28 @@ export async function saveDailyAccount(
   });
   const openingReasonRaw =
     (formData.get("openingAdjustmentReason") as string | null)?.trim() ?? "";
-  const materialOpeningDifference = prior
-    ? openingDifferenceIsMaterial(
-        { cash: parsed.openingCash, float: parsed.openingMomoFloat },
-        { cash: prior.closingCash, float: prior.closingMomoFloat }
-      )
-    : false;
+  const adjustments: OpeningAdjustments = normalizeOpeningAdjustments({
+    cashAdded: parsed.openingCashAdded,
+    floatAdded: parsed.openingFloatAdded,
+    cashWithdrawn: parsed.openingCashWithdrawn,
+    floatWithdrawn: parsed.openingFloatWithdrawn,
+  });
+  // A documented management adjustment explains part (or all) of the opening
+  // position. Only the residual difference after those adjustments is tested
+  // against the existing GH₵1 materiality rule.
+  const openingReconciliation = reconcileOpening({
+    previous: prior
+      ? {
+          cash: prior.closingCash,
+          float: prior.closingMomoFloat,
+          businessDate: prior.businessDate,
+        }
+      : null,
+    adjustments,
+    actualCash: parsed.openingCash,
+    actualFloat: parsed.openingMomoFloat,
+  });
+  const materialOpeningDifference = openingReconciliation.material;
   // A draft is a record of work in progress, not a financial event. An
   // unexplained difference is stored with the figures so the agent can come
   // back to it once the money has been traced. Refusing the save here was the
@@ -397,17 +481,29 @@ export async function saveDailyAccount(
         + " characters or fewer.",
     };
   }
-  const openingBalanceSource = materialOpeningDifference
-    ? "manual_adjusted"
-    : account.carriedFromAccountId && prior?.accountId === account.carriedFromAccountId
-      ? "carried"
-      : "manual";
+  if (openingFloatAdjustmentNoteRaw.length > OPENING_ADJUSTMENT_NOTE_MAX_LENGTH) {
+    return {
+      success: false,
+      error:
+        "The float adjustment reason must be "
+        + String(OPENING_ADJUSTMENT_NOTE_MAX_LENGTH)
+        + " characters or fewer.",
+    };
+  }
+  const openingBalanceSource =
+    materialOpeningDifference || hasOpeningAdjustments(adjustments)
+      ? "manual_adjusted"
+      : account.carriedFromAccountId && prior?.accountId === account.carriedFromAccountId
+        ? "carried"
+        : "manual";
   // Keep whatever the agent has typed, even a partial explanation, so it is
   // still there when they return to the draft. Types and length are validated
   // above; only the "must be complete" rule waits for submission.
-  const openingAdjustmentReason = materialOpeningDifference
-    ? openingReasonRaw || null
-    : null;
+  // Keep whatever the agent typed so it survives a return to the draft. The
+  // requirement to complete it belongs to submission, not to saving.
+  const openingAdjustmentReason = openingReasonRaw || null;
+  const openingFloatAdjustmentNote = openingFloatAdjustmentNoteRaw || null;
+  const openingAdjustmentReference = openingAdjustmentReferenceRaw || null;
 
   const reconciled = reconcileDailyAccount({
     openingMomoFloat: parsed.openingMomoFloat,
@@ -446,6 +542,12 @@ export async function saveDailyAccount(
         totalExpenses,
         openingBalanceSource,
         openingAdjustmentReason,
+        openingCashAdded: adjustments.cashAdded,
+        openingFloatAdded: adjustments.floatAdded,
+        openingCashWithdrawn: adjustments.cashWithdrawn,
+        openingFloatWithdrawn: adjustments.floatWithdrawn,
+        openingAdjustmentReference,
+        openingFloatAdjustmentNote,
         calculatedDifference: reconciled.difference,
         differenceStatus: encodeReconciliationStatus(reconciled.differenceStatus),
         reconciliationNote: reconciliationNote,
@@ -502,12 +604,42 @@ export async function saveDailyAccount(
           materialOpeningDifference,
           openingAdjustmentReason
         ),
+        openingAdjustmentRecorded: hasOpeningAdjustments(adjustments),
+        openingAdjustmentReferencePresent: Boolean(openingAdjustmentReference),
+        lateEntry: isLateEntry({
+          businessDate: account.businessDate,
+          createdAt: account.createdAt,
+        }),
         operation: "draft_save",
         outcome: "succeeded",
         reportDate: account.businessDate.toISOString().slice(0, 10),
         correlationId,
       },
     });
+
+    if (hasOpeningAdjustments(adjustments)) {
+      // The adjustment is a management action, not a shortage. The event records
+      // that it happened, per pocket, without the free-text reason or the
+      // counted closing balances.
+      await createAuditLogTx(tx, {
+        userId: ctx.userId,
+        tenantId: ctx.tenantId,
+        branchId: account.locationId,
+        action: "daily_account.opening_float_adjustment_recorded",
+        entityType: "daily_account",
+        entityId: accountId,
+        details: {
+          reportDate: account.businessDate.toISOString().slice(0, 10),
+          cashAdded: adjustments.cashAdded,
+          floatAdded: adjustments.floatAdded,
+          cashWithdrawn: adjustments.cashWithdrawn,
+          floatWithdrawn: adjustments.floatWithdrawn,
+          referencePresent: Boolean(openingAdjustmentReference),
+          reasonPresent: Boolean(openingFloatAdjustmentNote),
+          correlationId,
+        },
+      });
+    }
   });
 
   if (!persisted) {
@@ -883,15 +1015,43 @@ export async function submitDailyAccount(
     businessDate: account.businessDate,
     excludeAccountId: account.id,
   });
-  const openingMaterial = openingPrior
-    ? openingDifferenceIsMaterial(
-        {
-          cash: Number(account.openingCash),
-          float: Number(account.openingMomoFloat),
-        },
-        { cash: openingPrior.closingCash, float: openingPrior.closingMomoFloat }
-      )
-    : false;
+  const adjustments: OpeningAdjustments = normalizeOpeningAdjustments({
+    cashAdded: account.openingCashAdded,
+    floatAdded: account.openingFloatAdded,
+    cashWithdrawn: account.openingCashWithdrawn,
+    floatWithdrawn: account.openingFloatWithdrawn,
+  });
+  const openingReconciliation = reconcileOpening({
+    previous: openingPrior
+      ? {
+          cash: openingPrior.closingCash,
+          float: openingPrior.closingMomoFloat,
+          businessDate: openingPrior.businessDate,
+        }
+      : null,
+    adjustments,
+    actualCash: Number(account.openingCash),
+    actualFloat: Number(account.openingMomoFloat),
+  });
+  const openingMaterial = openingReconciliation.material;
+
+  // A declared adjustment always needs its own reason. It is a management
+  // action, not a loss, and it is never satisfied by the discrepancy or
+  // shortage explanation fields.
+  if (isOpeningAdjustmentNoteMissing(adjustments, account.openingFloatAdjustmentNote)) {
+    await recordDailyAccountEvent({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      locationId: account.locationId,
+      accountId,
+      businessDate: account.businessDate,
+      operation: "submit",
+      ruleId: DAILY_ACCOUNT_RULES.OPENING_FLOAT_ADJUSTMENT_REASON,
+      correlationId,
+    });
+    return { success: false, error: OPENING_FLOAT_ADJUSTMENT_REFUSAL };
+  }
+
   if (
     isOpeningExplanationMissing(openingMaterial, account.openingAdjustmentReason)
   ) {
@@ -1009,6 +1169,10 @@ export async function submitDailyAccount(
         },
       });
       if (updated.count === 1) {
+        const lateEntry = isLateEntry({
+          businessDate: account.businessDate,
+          createdAt: account.createdAt,
+        });
         await createAuditLogTx(tx, {
           userId: ctx.userId,
           tenantId: ctx.tenantId,
@@ -1031,8 +1195,128 @@ export async function submitDailyAccount(
             debtsCollected,
             otherIncome,
             totalExpenses,
+            lateEntry,
+            submittedOn: ghanaBusinessDate(),
+            openingAdjustmentRecorded: hasOpeningAdjustments(adjustments),
           },
         });
+
+        if (lateEntry) {
+          await createAuditLogTx(tx, {
+            userId: ctx.userId,
+            tenantId: ctx.tenantId,
+            branchId: account.locationId,
+            action: "daily_account.historical_entry_submitted",
+            entityType: "daily_account",
+            entityId: accountId,
+            details: {
+              businessDate: account.businessDate.toISOString().slice(0, 10),
+              submittedOn: ghanaBusinessDate(),
+              correlationId,
+            },
+          });
+        }
+
+        // A newly available historical close can change what the next business
+        // day's opening *should* have been. Detect it, record it and leave the
+        // newer report exactly as it was submitted. The flag is the review
+        // record; correcting the newer figures remains an authorised action.
+        const nextAccount = await tx.dailyAccount.findFirst({
+          where: {
+            tenantId: ctx.tenantId,
+            locationId: account.locationId,
+            businessDate: { gt: account.businessDate },
+            id: { not: account.id },
+          },
+          orderBy: { businessDate: "asc" },
+          select: {
+            id: true,
+            workerId: true,
+            businessDate: true,
+            status: true,
+            openingCash: true,
+            openingMomoFloat: true,
+            openingCashAdded: true,
+            openingFloatAdded: true,
+            openingCashWithdrawn: true,
+            openingFloatWithdrawn: true,
+          },
+        });
+
+        if (nextAccount) {
+          const comparison = compareHistoricalCloseWithNextOpening({
+            previousClose: {
+              cash: Number(account.closingCash),
+              float: Number(account.closingMomoFloat),
+            },
+            nextOpening: {
+              cash: Number(nextAccount.openingCash),
+              float: Number(nextAccount.openingMomoFloat),
+              adjustments: normalizeOpeningAdjustments({
+                cashAdded: nextAccount.openingCashAdded,
+                floatAdded: nextAccount.openingFloatAdded,
+                cashWithdrawn: nextAccount.openingCashWithdrawn,
+                floatWithdrawn: nextAccount.openingFloatWithdrawn,
+              }),
+            },
+          });
+
+          if (comparison.material) {
+            await tx.dailyAccountReconciliationFlag.upsert({
+              where: {
+                affectedAccountId_sourceAccountId: {
+                  affectedAccountId: nextAccount.id,
+                  sourceAccountId: account.id,
+                },
+              },
+              update: {
+                expectedCash: comparison.expectedCash,
+                expectedFloat: comparison.expectedFloat,
+                actualCash: comparison.actualCash,
+                actualFloat: comparison.actualFloat,
+                difference: comparison.totalDifference,
+              },
+              create: {
+                tenantId: ctx.tenantId,
+                locationId: account.locationId,
+                workerId: nextAccount.workerId,
+                affectedAccountId: nextAccount.id,
+                sourceAccountId: account.id,
+                businessDate: nextAccount.businessDate,
+                sourceBusinessDate: account.businessDate,
+                expectedCash: comparison.expectedCash,
+                expectedFloat: comparison.expectedFloat,
+                actualCash: comparison.actualCash,
+                actualFloat: comparison.actualFloat,
+                difference: comparison.totalDifference,
+                reason: "historical_close_available",
+                status: "open",
+              },
+            });
+
+            await createAuditLogTx(tx, {
+              userId: ctx.userId,
+              tenantId: ctx.tenantId,
+              branchId: account.locationId,
+              action: "daily_account.historical_reconciliation_flagged",
+              entityType: "dailyAccountReconciliationFlag",
+              entityId: nextAccount.id,
+              details: {
+                affectedAccountId: nextAccount.id,
+                sourceAccountId: account.id,
+                affectedBusinessDate: nextAccount.businessDate
+                  .toISOString()
+                  .slice(0, 10),
+                sourceBusinessDate: account.businessDate
+                  .toISOString()
+                  .slice(0, 10),
+                difference: comparison.totalDifference,
+                reason: "historical_close_available",
+                correlationId,
+              },
+            });
+          }
+        }
       }
       return updated;
     });
@@ -1333,12 +1617,52 @@ export async function getDailyAccountById(id: string) {
     Math.round((value + Number.EPSILON) * 100) / 100;
   const openingCash = roundMoney(Number(account.openingCash));
   const openingMomoFloat = roundMoney(Number(account.openingMomoFloat));
-  const materialOpeningDifference = prior
-    ? openingDifferenceIsMaterial(
-        { cash: openingCash, float: openingMomoFloat },
-        { cash: prior.closingCash, float: prior.closingMomoFloat }
-      )
-    : false;
+  const adjustments = normalizeOpeningAdjustments({
+    cashAdded: account.openingCashAdded,
+    floatAdded: account.openingFloatAdded,
+    cashWithdrawn: account.openingCashWithdrawn,
+    floatWithdrawn: account.openingFloatWithdrawn,
+  });
+  const openingReconciliation = reconcileOpening({
+    previous: prior
+      ? {
+          cash: prior.closingCash,
+          float: prior.closingMomoFloat,
+          businessDate: prior.businessDate,
+        }
+      : null,
+    adjustments,
+    actualCash: openingCash,
+    actualFloat: openingMomoFloat,
+  });
+  const materialOpeningDifference = openingReconciliation.material;
+  const lateEntry = isLateEntry({
+    businessDate: account.businessDate,
+    createdAt: account.createdAt,
+  });
+
+  // Flags created when an earlier report was entered after this one. Reading
+  // them never changes this report; the panel is the review trail.
+  const reconciliationFlags = await db.dailyAccountReconciliationFlag.findMany({
+    where: { affectedAccountId: account.id, tenantId: ctx.tenantId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (lateEntry && account.status === "draft" && ctx.role !== "admin") {
+    // Resuming a historical draft is an auditable operational event. It is
+    // recorded once per read, without any financial values.
+    await createAuditLog({
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      branchId: account.locationId,
+      action: "daily_account.historical_draft_resumed",
+      entityType: "daily_account",
+      entityId: account.id,
+      details: {
+        businessDate: account.businessDate.toISOString().slice(0, 10),
+      },
+    });
+  }
 
   return {
     ...account,
@@ -1360,6 +1684,17 @@ export async function getDailyAccountById(id: string) {
       ...expense,
       amount: roundMoney(Number(expense.amount)),
     })),
+    // Actual timestamps stay in real time and are surfaced separately from the
+    // business date.
+    createdAt: account.createdAt.toISOString(),
+    updatedAt: account.updatedAt.toISOString(),
+    submittedAt: account.submittedAt?.toISOString() ?? null,
+    lateEntry,
+    openingCashAdded: adjustments.cashAdded,
+    openingFloatAdded: adjustments.floatAdded,
+    openingCashWithdrawn: adjustments.cashWithdrawn,
+    openingFloatWithdrawn: adjustments.floatWithdrawn,
+    openingReconciliation,
     openingDifference: prior
       ? {
           previousBusinessDate: prior.businessDate.toISOString(),
@@ -1367,11 +1702,36 @@ export async function getDailyAccountById(id: string) {
           previousClosingCash: prior.closingCash,
           previousClosingMomoFloat: prior.closingMomoFloat,
           previousClosingTotal: roundMoney(prior.closingCash + prior.closingMomoFloat),
-          cashDifference: roundMoney(openingCash - prior.closingCash),
-          floatDifference: roundMoney(openingMomoFloat - prior.closingMomoFloat),
+          // Kept for existing readers: the raw difference before documented
+          // adjustments. `openingReconciliation` is the authoritative breakdown.
+          cashDifference: roundMoney(
+            openingCash - prior.closingCash - adjustments.cashAdded + adjustments.cashWithdrawn
+          ),
+          floatDifference: roundMoney(
+            openingMomoFloat -
+              prior.closingMomoFloat -
+              adjustments.floatAdded +
+              adjustments.floatWithdrawn
+          ),
+          expectedCash: openingReconciliation.expectedCash,
+          expectedFloat: openingReconciliation.expectedFloat,
           material: materialOpeningDifference,
         }
       : null,
+    reconciliationFlags: reconciliationFlags.map((flag) => ({
+      id: flag.id,
+      businessDate: flag.businessDate.toISOString(),
+      sourceBusinessDate: flag.sourceBusinessDate.toISOString(),
+      expectedCash: roundMoney(Number(flag.expectedCash)),
+      expectedFloat: roundMoney(Number(flag.expectedFloat)),
+      actualCash: roundMoney(Number(flag.actualCash)),
+      actualFloat: roundMoney(Number(flag.actualFloat)),
+      difference: roundMoney(Number(flag.difference)),
+      status: flag.status,
+      reason: flag.reason,
+      resolutionNote: flag.resolutionNote,
+      createdAt: flag.createdAt.toISOString(),
+    })),
   };
 }
 
@@ -1775,4 +2135,314 @@ export async function getDailyAccountCorrectionData(
     revisionCount: account.revisionCount,
     revisions,
   };
+}
+
+/**
+ * Management view of daily reporting controls.
+ *
+ * Returns the recent reports plus the late-entry and reconciliation signals a
+ * manager needs. Every query is tenant scoped; no cross-tenant row can be
+ * returned even when a filter names another branch.
+ */
+export async function getMomoDailyReportingControls(filters: {
+  locationId?: string;
+  from?: string;
+  to?: string;
+  status?: string;
+  workerQuery?: string;
+  lateOnly?: boolean;
+  flaggedOnly?: boolean;
+} = {}) {
+  const ctx = await requireTenantAdminMomo();
+
+  const where: Record<string, unknown> = { tenantId: ctx.tenantId };
+  if (filters.locationId) where.locationId = filters.locationId;
+  if (filters.status) where.status = filters.status;
+  if (filters.from || filters.to) {
+    const range: Record<string, Date> = {};
+    if (filters.from) range.gte = new Date(`${filters.from}T00:00:00.000Z`);
+    if (filters.to) range.lte = new Date(`${filters.to}T23:59:59.999Z`);
+    where.businessDate = range;
+  }
+  if (filters.workerQuery?.trim()) {
+    const query = filters.workerQuery.trim();
+    where.worker = {
+      OR: [
+        { fullName: { contains: query } },
+        { email: { contains: query } },
+      ],
+    };
+  }
+
+  const [rows, openFlags] = await Promise.all([
+    db.dailyAccount.findMany({
+      where,
+      include: {
+        location: { select: { id: true, name: true, code: true } },
+        worker: { select: { id: true, fullName: true, email: true } },
+      },
+      orderBy: { businessDate: "desc" },
+      take: 300,
+    }),
+    db.dailyAccountReconciliationFlag.findMany({
+      where: {
+        tenantId: ctx.tenantId,
+        ...(filters.locationId ? { locationId: filters.locationId } : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+    }),
+  ]);
+
+  const flagsByAccount = new Map<string, typeof openFlags>();
+  for (const flag of openFlags) {
+    const list = flagsByAccount.get(flag.affectedAccountId) ?? [];
+    list.push(flag);
+    flagsByAccount.set(flag.affectedAccountId, list);
+  }
+
+  const accounts = rows.map((row) => {
+    const flags = flagsByAccount.get(row.id) ?? [];
+    const open = flags.filter((flag) => flag.status === "open");
+    const late = isLateEntry({
+      businessDate: row.businessDate,
+      createdAt: row.createdAt,
+    });
+    return {
+      id: row.id,
+      businessDate: row.businessDate.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      submittedAt: row.submittedAt?.toISOString() ?? null,
+      status: row.status,
+      lateEntry: late,
+      location: row.location,
+      worker: row.worker,
+      openingTotal:
+        Math.round((Number(row.openingCash) + Number(row.openingMomoFloat) + Number.EPSILON) * 100) / 100,
+      closingTotal:
+        Math.round((Number(row.closingCash) + Number(row.closingMomoFloat) + Number.EPSILON) * 100) / 100,
+      calculatedDifference: Number(row.calculatedDifference),
+      differenceStatus: row.differenceStatus,
+      openingAdjustmentRecorded: hasOpeningAdjustments(
+        normalizeOpeningAdjustments({
+          cashAdded: row.openingCashAdded,
+          floatAdded: row.openingFloatAdded,
+          cashWithdrawn: row.openingCashWithdrawn,
+          floatWithdrawn: row.openingFloatWithdrawn,
+        })
+      ),
+      flags: flags.map((flag) => ({
+        id: flag.id,
+        businessDate: flag.businessDate.toISOString(),
+        sourceBusinessDate: flag.sourceBusinessDate.toISOString(),
+        difference: Number(flag.difference),
+        status: flag.status,
+      })),
+      openFlagCount: open.length,
+    };
+  });
+
+  const filtered = accounts.filter((account) => {
+    if (filters.lateOnly && !account.lateEntry) return false;
+    if (filters.flaggedOnly && account.openFlagCount === 0) return false;
+    return true;
+  });
+
+  // Missing business dates for the branches in scope. Only a short, recent
+  // window is generated so the panel stays a control aid, not a data export.
+  const locations = await db.location.findMany({
+    where: {
+      tenantId: ctx.tenantId,
+      ...(filters.locationId ? { id: filters.locationId } : {}),
+      status: "active",
+    },
+    select: { id: true, name: true, code: true },
+  });
+  const present = new Set(
+    accounts.map((account) => `${account.location.id}:${account.businessDate.slice(0, 10)}`)
+  );
+  const today = ghanaBusinessDate();
+  const windowEnd = filters.to ?? today;
+  const windowStart =
+    filters.from ??
+    new Date(Date.parse(`${windowEnd}T00:00:00.000Z`) - 6 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+  const missingDates: Array<{ locationId: string; locationName: string; businessDate: string }> = [];
+  let cursor = windowStart;
+  let guard = 0;
+  while (cursor <= windowEnd && guard < 31) {
+    if (cursor <= today) {
+      for (const location of locations) {
+        if (!present.has(`${location.id}:${cursor}`)) {
+          missingDates.push({
+            locationId: location.id,
+            locationName: location.name,
+            businessDate: cursor,
+          });
+        }
+      }
+    }
+    const next = new Date(Date.parse(`${cursor}T00:00:00.000Z`) + 86_400_000);
+    cursor = next.toISOString().slice(0, 10);
+    guard += 1;
+  }
+
+  return {
+    accounts: filtered,
+    missingDates,
+    summary: {
+      total: filtered.length,
+      drafts: filtered.filter((account) => account.status === "draft").length,
+      lateEntries: filtered.filter((account) => account.lateEntry).length,
+      withOpenFlags: filtered.filter((account) => account.openFlagCount > 0).length,
+      withFloatAdjustments: filtered.filter((account) => account.openingAdjustmentRecorded).length,
+    },
+  };
+}
+
+/**
+ * Resolve a late-entry reconciliation flag with a reason.
+ *
+ * This records the management decision and never edits the affected report.
+ * If the figures themselves need correcting, the existing authorised
+ * correction workflow remains the only path.
+ */
+export async function resolveDailyAccountReconciliationFlag(
+  flagId: string,
+  noteInput: string
+): Promise<ActionResponse> {
+  const ctx = await requireTenantAdminMomo();
+  const note = noteInput?.trim() ?? "";
+  if (note.length < 10) {
+    return {
+      success: false,
+      error: "Enter at least 10 characters explaining how the difference was resolved.",
+    };
+  }
+
+  const flag = await db.dailyAccountReconciliationFlag.findFirst({
+    where: { id: flagId, tenantId: ctx.tenantId },
+  });
+  if (!flag) return { success: false, error: "Reconciliation item not found" };
+  if (flag.status !== "open") {
+    return { success: false, error: "This reconciliation item is already resolved." };
+  }
+
+  await db.$transaction(async (tx) => {
+    await tx.dailyAccountReconciliationFlag.update({
+      where: { id: flagId },
+      data: {
+        status: "explained",
+        resolutionNote: note,
+        resolvedById: ctx.userId,
+        resolvedAt: new Date(),
+      },
+    });
+    await createAuditLogTx(tx, {
+      userId: ctx.userId,
+      tenantId: ctx.tenantId,
+      branchId: flag.locationId,
+      action: "daily_account.historical_reconciliation_resolved",
+      entityType: "dailyAccountReconciliationFlag",
+      entityId: flagId,
+      details: {
+        affectedAccountId: flag.affectedAccountId,
+        sourceAccountId: flag.sourceAccountId,
+        businessDate: flag.businessDate.toISOString().slice(0, 10),
+        sourceBusinessDate: flag.sourceBusinessDate.toISOString().slice(0, 10),
+        difference: Number(flag.difference),
+      },
+    });
+  });
+
+  revalidatePath(`/worker/daily/${flag.affectedAccountId}`);
+  revalidatePath("/admin/reports");
+  return { success: true };
+}
+
+/**
+ * Short reconciliation timeline for the signed-in agent.
+ *
+ * Business date, report state, closing total and any documented adjustment or
+ * open late-entry flag, derived from records only.
+ */
+export async function getMomoDailyReportingTimeline(limit = 14) {
+  const ctx =
+    (await getTenantContext("momo", "momo")) ??
+    (await getTenantContext("admin", "momo"));
+  if (!ctx) return [];
+
+  const accounts = await db.dailyAccount.findMany({
+    where: {
+      tenantId: ctx.tenantId,
+      ...(ctx.role === "admin" ? {} : { workerId: ctx.userId }),
+    },
+    orderBy: { businessDate: "desc" },
+    take: Math.min(Math.max(limit, 1), 30),
+    include: {
+      location: { select: { id: true, name: true, code: true } },
+      worker: { select: { id: true, fullName: true } },
+    },
+  });
+
+  const ids = accounts.map((account) => account.id);
+  const flags = ids.length
+    ? await db.dailyAccountReconciliationFlag.findMany({
+        where: { tenantId: ctx.tenantId, affectedAccountId: { in: ids } },
+        orderBy: { createdAt: "desc" },
+      })
+    : [];
+  const flagsByAccount = new Map<string, typeof flags>();
+  for (const flag of flags) {
+    const list = flagsByAccount.get(flag.affectedAccountId) ?? [];
+    list.push(flag);
+    flagsByAccount.set(flag.affectedAccountId, list);
+  }
+
+  return accounts.map((account) => {
+    const stored = resolveStoredDifference(account);
+    const adjustments = normalizeOpeningAdjustments({
+      cashAdded: account.openingCashAdded,
+      floatAdded: account.openingFloatAdded,
+      cashWithdrawn: account.openingCashWithdrawn,
+      floatWithdrawn: account.openingFloatWithdrawn,
+    });
+    const accountFlags = flagsByAccount.get(account.id) ?? [];
+    return {
+      id: account.id,
+      businessDate: account.businessDate.toISOString(),
+      createdAt: account.createdAt.toISOString(),
+      submittedAt: account.submittedAt?.toISOString() ?? null,
+      status: account.status,
+      lateEntry: isLateEntry({
+        businessDate: account.businessDate,
+        createdAt: account.createdAt,
+      }),
+      location: account.location,
+      worker: account.worker,
+      closingTotal:
+        Math.round((Number(account.closingCash) + Number(account.closingMomoFloat) + Number.EPSILON) * 100) / 100,
+      difference: stored.difference,
+      differenceStatus: stored.status,
+      floatAdjustment: hasOpeningAdjustments(adjustments)
+        ? {
+            additions:
+              Math.round((adjustments.cashAdded + adjustments.floatAdded + Number.EPSILON) * 100) / 100,
+            withdrawals:
+              Math.round((adjustments.cashWithdrawn + adjustments.floatWithdrawn + Number.EPSILON) * 100) / 100,
+            note: account.openingFloatAdjustmentNote,
+          }
+        : null,
+      flags: accountFlags.map((flag) => ({
+        id: flag.id,
+        sourceBusinessDate: flag.sourceBusinessDate.toISOString(),
+        difference: Number(flag.difference),
+        status: flag.status,
+        resolutionNote: flag.resolutionNote,
+      })),
+      openFlagCount: accountFlags.filter((flag) => flag.status === "open").length,
+    };
+  });
 }

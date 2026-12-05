@@ -20,6 +20,7 @@ export const OPENING_EXPLANATION_MAX_LENGTH = 500;
 export const DAILY_ACCOUNT_RULES = {
   OPENING_BALANCE_EXPLANATION: "opening_balance_explanation_required",
   OPENING_BALANCE_EXPLANATION_TOO_LONG: "opening_balance_explanation_too_long",
+  OPENING_FLOAT_ADJUSTMENT_REASON: "opening_float_adjustment_reason_required",
   SHORTAGE_EXPLANATION: "shortage_explanation_required",
   EMPTY_ACCOUNT: "account_empty",
   SHIFT_REQUIRED: "shift_required",
@@ -43,3 +44,10 @@ export function isOpeningExplanationMissing(
  * closing-shortage explanation, and it says the figures are safe.
  */
 export const OPENING_EXPLANATION_REFUSAL = `This opening balance differs from the previous day's close. Enter the opening balance explanation (at least ${OPENING_EXPLANATION_MIN_LENGTH} characters) in the Opening balances section before submitting. Your saved figures are unchanged.`;
+
+/**
+ * A management float adjustment is not a discrepancy and must not be explained
+ * as one: the adjustment reason names what management did, and only the
+ * remaining unexplained difference needs the discrepancy explanation.
+ */
+export const OPENING_FLOAT_ADJUSTMENT_REFUSAL = `You recorded a management float adjustment. Enter the reason for the adjustment (at least 10 characters) in the Opening balances section before submitting. This is not the shortage explanation and your saved figures are unchanged.`;

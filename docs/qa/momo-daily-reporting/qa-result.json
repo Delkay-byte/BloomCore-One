@@ -1,0 +1,52 @@
+{
+  "steps": [
+    "float adjustment explained the opening",
+    "submitted today's report with a documented float adjustment"
+  ],
+  "viewports": [
+    {
+      "width": 360,
+      "height": 780,
+      "dashboard": {
+        "scrollWidth": 360,
+        "clientWidth": 360,
+        "overflows": false
+      },
+      "daily": {
+        "scrollWidth": 360,
+        "clientWidth": 360,
+        "overflows": false
+      }
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "dashboard": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "overflows": false
+      },
+      "daily": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "overflows": false
+      }
+    },
+    {
+      "width": 430,
+      "height": 932,
+      "dashboard": {
+        "scrollWidth": 430,
+        "clientWidth": 430,
+        "overflows": false
+      },
+      "daily": {
+        "scrollWidth": 430,
+        "clientWidth": 430,
+        "overflows": false
+      }
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": []
+}

@@ -147,6 +147,15 @@ model DailyAccount {
   openingBalanceSource    String    @default("manual")
   carriedFromAccountId    String?
   openingAdjustmentReason String?
+  // Management float adjustment declared before trading began. Additions and
+  // collections are per pocket; they explain the opening position but never
+  // rewrite the previous close or this day's actual counted balances.
+  openingCashAdded          Decimal @default(0)
+  openingFloatAdded         Decimal @default(0)
+  openingCashWithdrawn      Decimal @default(0)
+  openingFloatWithdrawn     Decimal @default(0)
+  openingAdjustmentReference String?
+  openingFloatAdjustmentNote String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1450,6 +1459,48 @@ model RemittanceDiscrepancy {
   @@index([tenantId])
 }
 
+/// A reconciliation difference created when a historical daily report is
+/// entered after a newer report already exists.
+///
+/// The newer report's submitted figures are never rewritten. The flag records
+/// what the newly available close implies, which report is affected, and how
+/// the difference was later explained or corrected through the existing
+/// authorised workflow. Append-only in spirit: resolving keeps the row.
+model DailyAccountReconciliationFlag {
+  id                 String   @id @default(cuid())
+  tenantId           String?
+  locationId         String
+  workerId           String
+  /// The newer report whose opening is affected. Never modified by this row.
+  affectedAccountId  String
+  /// The late historical report whose close became available.
+  sourceAccountId    String
+  /// Business date of the affected (newer) report.
+  businessDate       DateTime
+  sourceBusinessDate DateTime
+  expectedCash       Decimal  @default(0)
+  expectedFloat      Decimal  @default(0)
+  actualCash         Decimal  @default(0)
+  actualFloat        Decimal  @default(0)
+  difference         Decimal  @default(0)
+  /// historical_close_available | late_entry
+  reason             String   @default("historical_close_available")
+  /// open | explained | resolved
+  status             String   @default("open")
+  resolutionNote     String?
+  resolvedById       String?
+  resolvedAt         DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
+
+  @@unique([affectedAccountId, sourceAccountId])
+  @@index([tenantId, status])
+  @@index([locationId, businessDate])
+  @@index([affectedAccountId])
+}
+
 /// Immutable snapshot of a daily account before an administrative correction.
 /// The live DailyAccount row carries the corrected figures; this table preserves
 /// the exact prior values, reason, author and version so history is auditable.
@@ -2446,6 +2497,7 @@ model BusinessTenant {
   users                        User[]
   locations                    Location[]
   dailyAccounts                DailyAccount[]
+  dailyReconciliationFlags     DailyAccountReconciliationFlag[]
   momoTransactions             MomoTransaction[]
   branchAssetBalances          BranchAssetBalance[]
   branchTransfers              BranchTransfer[]

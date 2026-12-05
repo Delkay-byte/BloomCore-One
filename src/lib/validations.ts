@@ -94,6 +94,14 @@ export const dailyAccountSchema = z.object({
   debtsCollected: positiveDecimal.optional(),
   otherIncome: positiveDecimal.optional(),
   reconciliationNote: z.string().max(500).optional(),
+  // Management float adjustment recorded before trading began. Amounts are
+  // per pocket and are declarations, never silent rewrites of a previous close.
+  openingCashAdded: positiveDecimal.optional(),
+  openingFloatAdded: positiveDecimal.optional(),
+  openingCashWithdrawn: positiveDecimal.optional(),
+  openingFloatWithdrawn: positiveDecimal.optional(),
+  openingAdjustmentReference: z.string().max(120).optional(),
+  openingFloatAdjustmentNote: z.string().max(500).optional(),
   closingMomoFloat: positiveDecimal,
   closingCash: positiveDecimal,
   expenses: expenseLinesSchema.optional(),
