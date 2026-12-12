@@ -15,6 +15,7 @@ import {
 import CediAmount from "@/components/CediAmount";
 import OfflineMomoCapture from "@/components/OfflineMomoCapture";
 import DailyReportingTimeline from "@/components/momo/DailyReportingTimeline";
+import QuickTransactionPanel from "@/components/momo/QuickTransactionPanel";
 
 import Notice from "@/components/ui/Notice";
 import { useRedirectHandler } from "@/hooks/useRedirectHandler";
@@ -126,13 +127,20 @@ export default function WorkerDashboardClient({
         </Notice>
       )}
 
-      <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+      {/* Individual customer transactions. Deliberately above, and visually
+          separate from, the end-of-day report below. */}
+      <QuickTransactionPanel />
+
+      <section className="rounded-2xl border border-emerald-100 bg-white p-6 shadow-sm">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Daily account</h2>
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-700">
+              End of day
+            </p>
+            <h2 className="mt-0.5 text-lg font-semibold text-slate-900">End-of-Day Report</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Record opening balances, expenses, commission and debts collected, then count
-              closing cash and E-cash. You can also report a previous business day you missed.
+              Count your closing cash and E-cash and finish the day. Use this once, at the end
+              of business — not for each customer. You can also report a previous day you missed.
             </p>
           </div>
           <span className="hidden rounded-full bg-brand-50 p-2 text-brand-700 sm:block">

@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { headers } from "next/headers";
-import { resolveSubscriptionAccess } from "./billing/access";
+import { resolveActorSubscriptionAccess, resolveSubscriptionAccess } from "./billing/access";
 import { notFound, redirect } from "next/navigation";
 import {
   getAdminSession,
@@ -336,19 +336,27 @@ export async function requireTenantContext(
  * Paid-operations gate.
  *
  * A package that is pending, expired, failed, cancelled, refunded or suspended
- * must block money operations; an active or grace-period package, or an
- * owner-designated demonstration exemption, permits them. There is no
- * grandfathering: a business with no subscription rows is blocked exactly like
- * a newly provisioned business in PENDING_PAYMENT.
+ * must block money operations; an active or grace-period package, an
+ * owner-designated demonstration workspace, or an explicitly authorised
+ * account-scoped test entitlement permits them. There is no grandfathering: a
+ * business with no subscription rows is blocked exactly like a newly
+ * provisioned business in PENDING_PAYMENT.
+ *
+ * `userId` is the account resolved from the verified session by the caller. It
+ * is optional only so read-only call sites that predate the account exception
+ * keep working; it is never read from a request body.
  *
  * The redirect carries the safe state so Billing & Plan can explain what is
  * wrong instead of presenting the restriction as a lost session.
  */
 export async function enforcePaidOperations(
   tenantId: string,
-  target = "/admin/billing?payment=required"
+  target = "/admin/billing?payment=required",
+  userId?: string | null
 ): Promise<void> {
-  const access = await resolveSubscriptionAccess(tenantId);
+  const access = userId
+    ? await resolveActorSubscriptionAccess(tenantId, userId)
+    : await resolveSubscriptionAccess(tenantId);
   if (access.operable) return;
 
   const separator = target.includes("?") ? "&" : "?";
@@ -371,7 +379,7 @@ export async function requireTenantAdmin(): Promise<TenantContext> {
  */
 export async function requireTenantAdminWithSubscription(): Promise<TenantContext> {
   const ctx = await requireTenantAdmin();
-  await enforcePaidOperations(ctx.tenantId);
+  await enforcePaidOperations(ctx.tenantId, undefined, ctx.userId);
   return ctx;
 }
 
@@ -379,7 +387,7 @@ export async function requireTenantAdminWithSubscription(): Promise<TenantContex
 export async function requireTenantAdminMomo(): Promise<TenantContext> {
   const ctx = await requireTenantContext("admin", "momo");
   if (ctx.role !== "admin") redirect("/unauthorized");
-  await enforcePaidOperations(ctx.tenantId);
+  await enforcePaidOperations(ctx.tenantId, undefined, ctx.userId);
   return ctx;
 }
 
@@ -387,7 +395,7 @@ export async function requireTenantAdminMomo(): Promise<TenantContext> {
 export async function requireTenantAdminSusu(): Promise<TenantContext> {
   const ctx = await requireTenantContext("admin", "susu");
   if (ctx.role !== "admin") redirect("/unauthorized");
-  await enforcePaidOperations(ctx.tenantId);
+  await enforcePaidOperations(ctx.tenantId, undefined, ctx.userId);
   return ctx;
 }
 
@@ -395,7 +403,7 @@ export async function requireTenantAdminSusu(): Promise<TenantContext> {
 export async function requireTenantWorker(): Promise<TenantContext> {
   const ctx = await requireTenantContext("momo", "momo");
   if (!ctx.modules.includes("momo")) redirect("/unauthorized");
-  await enforcePaidOperations(ctx.tenantId, "/unauthorized?reason=payment_required");
+  await enforcePaidOperations(ctx.tenantId, "/unauthorized?reason=payment_required", ctx.userId);
   return ctx;
 }
 
@@ -403,7 +411,7 @@ export async function requireTenantWorker(): Promise<TenantContext> {
 export async function requireTenantCollector(): Promise<TenantContext> {
   const ctx = await requireTenantContext("susu", "susu");
   if (!ctx.modules.includes("susu")) redirect("/unauthorized");
-  await enforcePaidOperations(ctx.tenantId, "/unauthorized?reason=payment_required");
+  await enforcePaidOperations(ctx.tenantId, "/unauthorized?reason=payment_required", ctx.userId);
   return ctx;
 }
 

@@ -6,6 +6,7 @@ import { useRedirectHandler } from "@/hooks/useRedirectHandler";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { getLocationById, updateLocation, toggleLocationStatus } from "@/lib/actions/location.actions";
+import LocationCode from "@/components/LocationCode";
 
 interface LocationDetail {
   id: string; name: string; code: string; description?: string | null; address?: string | null;
@@ -60,7 +61,13 @@ export default function LocationDetailPage() {
       <div className="mb-8">
         <button onClick={() => router.push("/admin/locations")} className="text-sm text-slate-500 hover:text-slate-700 mb-2 inline-block">← Back to Locations</button>
         <div className="flex items-center justify-between">
-          <div><h1 className="text-2xl font-bold text-slate-900">{location.name}</h1><p className="text-slate-500 mt-1">Code: {location.code}</p></div>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">{location.name}</h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <span className="text-sm text-slate-500">Location code</span>
+              <LocationCode code={location.code} />
+            </div>
+          </div>
           <div className="flex gap-2">
             <button onClick={() => setEditing(!editing)} className="btn btn-secondary btn-sm">{editing ? "Cancel" : "Edit"}</button>
             <button onClick={handleToggleStatus} className={`btn btn-sm ${location.status === "active" ? "bg-red-100 text-red-700 hover:bg-red-200" : "bg-green-100 text-green-700 hover:bg-green-200"}`}>
@@ -79,7 +86,13 @@ export default function LocationDetailPage() {
           <form action={handleUpdate}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="form-group"><label className="form-label">Location Name *</label><input type="text" name="name" autoComplete="organization" defaultValue={location.name} required /></div>
-              <div className="form-group"><label className="form-label">Location Code *</label><input type="text" name="code" defaultValue={location.code} required /></div>
+              <div className="form-group">
+                <span className="form-label">Location code</span>
+                <div className="flex min-h-[2.5rem] items-center rounded-lg border border-slate-200 bg-slate-50 px-3">
+                  <LocationCode code={location.code} size="sm" />
+                </div>
+                <p className="form-hint">Generated when the location was created and never changed.</p>
+              </div>
               <div className="form-group"><label className="form-label">Address</label><input type="text" name="address" autoComplete="street-address" defaultValue={location.address || ""} /></div>
               <div className="form-group"><label className="form-label">Contact Phone</label><input type="tel" name="contactPhone" autoComplete="tel" defaultValue={location.contactPhone || ""} /></div>
               <div className="form-group md:col-span-2"><label className="form-label">Description</label><textarea name="description" rows={2} defaultValue={location.description || ""} /></div>

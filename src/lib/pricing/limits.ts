@@ -4,6 +4,7 @@ import {
   applyOverrideLimit,
   type EntitlementOverrideView,
 } from "@/lib/billing/entitlement-overrides";
+import { activeAccountEntitlement } from "@/lib/billing/test-entitlements";
 
 /**
  * Package limits are enforced on the server for every create path. A tenant
@@ -17,6 +18,12 @@ import {
  */
 export type PackageLimitKind = "locations" | "staff";
 
+function countForKind(tenantId: string, kind: PackageLimitKind): Promise<number> {
+  return kind === "locations"
+    ? db.location.count({ where: { tenantId, status: "active" } })
+    : db.user.count({ where: { tenantId, role: "worker", status: "active" } });
+}
+
 export interface PackageLimitResult {
   allowed: boolean;
   limit: number | null;
@@ -26,18 +33,42 @@ export interface PackageLimitResult {
   message?: string;
   /** The tenant-specific exception applied to this check, when any. */
   override?: EntitlementOverrideView | null;
+  /** True when an account-scoped test entitlement lifted the limit. */
+  accountEntitlement?: boolean;
+}
+
+export interface PackageLimitOptions {
+  /**
+   * The authenticated account, when the caller has one. An active
+   * account-scoped test entitlement lifts the package limits for that account
+   * only; every other account in the tenant is measured against its plan.
+   */
+  userId?: string | null;
 }
 
 export async function packageLimitFor(
   tenantId: string,
-  kind: PackageLimitKind
+  kind: PackageLimitKind,
+  options: PackageLimitOptions = {}
 ): Promise<{
   limit: number | null;
   current: number;
   suspended: boolean;
   pendingPayment?: boolean;
   override?: EntitlementOverrideView | null;
+  accountEntitlement?: boolean;
 }> {
+  // An explicitly authorised test account is not measured against a package.
+  // Checked first so a suspended or pending subscription cannot block it, and
+  // scoped by (userId, tenantId) so it never leaks to a colleague.
+  if (options.userId) {
+    const entitlement = await activeAccountEntitlement(options.userId, tenantId);
+    if (entitlement) {
+      const current = await countForKind(tenantId, kind);
+      return { limit: null, current, suspended: false, accountEntitlement: true };
+    }
+  }
+
   const subscription = await db.zeliSubscription.findFirst({
     where: { tenantId, status: { in: ["active", "grace_period", "suspended"] } },
     orderBy: { createdAt: "desc" },
@@ -59,17 +90,12 @@ export async function packageLimitFor(
         select: { id: true },
       });
   if (awaitingPayment) {
-    const current =
-      kind === "locations"
-        ? await db.location.count({ where: { tenantId, status: "active" } })
-        : await db.user.count({ where: { tenantId, role: "worker", status: "active" } });
+    const current = await countForKind(tenantId, kind);
     return { limit: null, current, suspended: false, pendingPayment: true };
   }
 
   const [current, suspended] = await Promise.all([
-    kind === "locations"
-      ? db.location.count({ where: { tenantId, status: "active" } })
-      : db.user.count({ where: { tenantId, role: "worker", status: "active" } }),
+    countForKind(tenantId, kind),
     Promise.resolve(subscription?.status === "suspended"),
   ]);
 
@@ -96,12 +122,11 @@ export async function packageLimitFor(
 
 export async function checkPackageLimit(
   tenantId: string,
-  kind: PackageLimitKind
+  kind: PackageLimitKind,
+  options: PackageLimitOptions = {}
 ): Promise<PackageLimitResult> {
-  const { limit, current, suspended, pendingPayment, override } = await packageLimitFor(
-    tenantId,
-    kind
-  );
+  const { limit, current, suspended, pendingPayment, override, accountEntitlement } =
+    await packageLimitFor(tenantId, kind, options);
   const noun = kind === "locations" ? "location" : "staff account";
 
   if (pendingPayment) {
@@ -125,7 +150,7 @@ export async function checkPackageLimit(
     };
   }
   if (limit === null) {
-    return { allowed: true, limit, current, used: current, override };
+    return { allowed: true, limit, current, used: current, override, accountEntitlement };
   }
   if (current >= limit) {
     return {

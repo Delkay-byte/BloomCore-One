@@ -37,6 +37,21 @@ export const locationSchema = z.object({
   status: z.enum(["active", "inactive"]).default("active"),
 });
 
+/**
+ * Location details without a code.
+ *
+ * The code is generated on the server and is not part of any client payload.
+ * A request that posts a `code` field is not rejected — it is ignored — so an
+ * old cached form cannot fail, and no client can choose or overwrite a code.
+ */
+export const locationDetailsSchema = z.object({
+  name: z.string().min(2, "Location name must be at least 2 characters").max(100),
+  description: z.string().max(500).optional(),
+  address: z.string().max(500).optional(),
+  contactPhone: z.string().max(20).optional(),
+  status: z.enum(["active", "inactive"]).default("active"),
+});
+
 export const createWorkerSchema = z.object({
   fullName: z.string().min(2, "Full name must be at least 2 characters").max(100),
   email: z.string().email("Please enter a valid email"),

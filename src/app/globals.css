@@ -607,3 +607,15 @@ th.num, td.num {
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/* Amount fields use the numeric keypad, so the browser's spin arrows are dead
+   weight: they are hard to hit on a phone and they sit on top of the value. */
+.amount-input::-webkit-outer-spin-button,
+.amount-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.amount-input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
