@@ -10,6 +10,7 @@
 
 import { db } from "@/lib/db";
 import { activeAccountEntitlement } from "@/lib/billing/test-entitlements";
+import { activeWorkspaceTrial, formatTrialDateTime } from "@/lib/billing/workspace-trial";
 
 export type SubscriptionAccessReason =
   | "active"
@@ -25,6 +26,8 @@ export type SubscriptionAccessReason =
   | "demo_exempt"
   /** One explicitly authorised account, while its grant is active. */
   | "owner_test_exempt"
+  /** A live 14-day workspace trial for a new business. */
+  | "trial"
   | "tenant_unavailable";
 
 export interface SubscriptionAccess {
@@ -166,6 +169,19 @@ export async function resolveSubscriptionAccess(
       detail:
         "Your paid period has ended but operations remain available during the renewal grace period. Complete renewal in Billing & Plan.",
       graceEndsAt: end,
+    });
+  }
+
+  // A live trial is a real package period for a new business. It is checked
+  // after paid access and grace so a verified payment always wins, and before
+  // a leftover pending checkout so an active trial is not shown as blocked.
+  const trial = await activeWorkspaceTrial(tenantId, now);
+  if (trial) {
+    return result("trial", {
+      operable: true,
+      billingRequired: false,
+      headline: `${trial.planName} trial active`,
+      detail: `Your free trial runs until ${formatTrialDateTime(trial.expiresAt)} (Africa/Accra). Package features and limits apply. Choose a package in Billing & Plan at any time.`,
     });
   }
 

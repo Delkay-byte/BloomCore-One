@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireTenantAdminWithSubscription } from "@/lib/tenant";
+import { requireTenantAdmin } from "@/lib/tenant";
 import { requirePlatformPage } from "@/lib/platform-auth";
 import {
   listNotifications,
@@ -28,7 +28,7 @@ async function scopeFor(audience: NotificationAudience): Promise<{ tenantId: str
     await requirePlatformPage();
     return { tenantId: null, audience };
   }
-  const ctx = await requireTenantAdminWithSubscription();
+  const ctx = await requireTenantAdmin();
   return { tenantId: ctx.tenantId, audience };
 }
 

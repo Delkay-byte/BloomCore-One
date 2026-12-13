@@ -169,6 +169,8 @@ export async function cleanDatabase() {
     // the subscription and the package, so they are removed first.
     prisma.manualSubscriptionPayment.deleteMany(),
     prisma.subscriptionEntitlementOverride.deleteMany(),
+    prisma.workspaceTrialReminder.deleteMany(),
+    prisma.workspaceTrial.deleteMany(),
     prisma.zeliSubscription.deleteMany(),
     prisma.zeliPlan.deleteMany(),
     prisma.zeliTenantAccess.deleteMany(),

@@ -4,6 +4,7 @@ import { isCompanyWideAdmin } from "@/lib/branch";
 import { evaluateZeliAccess, getZeliEntitlement } from "@/lib/zeli/entitlements";
 import { getZeliAvailability } from "@/lib/zeli/availability";
 import AdminWorkspaceShell from "@/components/AdminWorkspaceShell";
+import WorkspaceTrialBanner from "@/components/billing/WorkspaceTrialBanner";
 
 /**
  * Administration workspace layout.
@@ -36,6 +37,7 @@ export default async function AdminLayout({
       analytics={Boolean(analytics?.allowed)}
       zeliEnabled={availability.enabled}
     >
+      <WorkspaceTrialBanner tenantId={ctx.tenantId} />
       {children}
     </AdminWorkspaceShell>
   );
