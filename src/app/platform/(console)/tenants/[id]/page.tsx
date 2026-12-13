@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { requirePlatformPage } from "@/lib/platform-auth";
 import { getTenantDetail } from "@/lib/actions/platform.actions";
 import { getTenantSubscriptionSnapshot } from "@/lib/actions/platform-manual-payments.actions";
+import { getOwnerEntitlementPanel } from "@/lib/actions/owner-entitlement.actions";
 import { confirmationBasisLabel, manualPaymentMethodLabel } from "@/lib/billing/manual-payments";
 import { formatDateTime } from "@/lib/utils";
 import CancelPendingPayment from "./CancelPendingPayment";
+import OwnerAcceptancePanel from "./OwnerAcceptancePanel";
 import TenantManagement from "./TenantManagement";
 import { moduleBadge, onboardingLabel, tenantStatusBadge } from "../../../tenant-ui";
 
@@ -21,6 +23,7 @@ export default async function PlatformTenantDetailPage({
   const detail = await getTenantDetail(id);
   if (!detail) notFound();
   const subscription = await getTenantSubscriptionSnapshot(id);
+  const ownerAcceptance = await getOwnerEntitlementPanel(id);
 
   const { tenant, primaryAdmin, aggregates, audit } = detail;
 
@@ -250,6 +253,10 @@ export default async function PlatformTenantDetailPage({
         }}
         primaryAdmin={primaryAdmin ? { id: primaryAdmin.id, email: primaryAdmin.email } : null}
       />
+
+      {ownerAcceptance && (
+        <OwnerAcceptancePanel tenantId={tenant.id} panel={ownerAcceptance} />
+      )}
 
       {/* Business-scoped platform events */}
       <div className="card bg-white">

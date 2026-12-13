@@ -26,6 +26,14 @@ import { db } from "@/lib/db";
 import { createAuditLog } from "@/lib/audit";
 
 export const ACCOUNT_ENTITLEMENT_SCOPE = "subscription_exempt";
+/**
+ * Permanent owner-acceptance scope.
+ *
+ * Distinct from the time-bound test scope: it has no automatic expiry, is
+ * revocable only by a platform superadmin and is tied to one verified account
+ * and its exact tenant.
+ */
+export const OWNER_ACCEPTANCE_SCOPE = "owner_acceptance";
 
 export interface AccountEntitlementView {
   id: string;
@@ -35,7 +43,8 @@ export interface AccountEntitlementView {
   reason: string;
   grantedByEmail: string;
   effectiveFrom: Date;
-  effectiveTo: Date;
+  /** Null only for a permanent owner_acceptance grant. */
+  effectiveTo: Date | null;
 }
 
 /**
@@ -57,13 +66,20 @@ export async function activeAccountEntitlement(
     where: {
       userId,
       tenantId,
-      scope: ACCOUNT_ENTITLEMENT_SCOPE,
+      scope: { in: [OWNER_ACCEPTANCE_SCOPE, ACCOUNT_ENTITLEMENT_SCOPE] },
       status: "active",
       effectiveFrom: { lte: now },
-      effectiveTo: { gt: now },
+      // A permanent owner-acceptance row has no end date. Every ordinary row
+      // must still be inside its term; the database check rejects the rest.
+      OR: [
+        { scope: OWNER_ACCEPTANCE_SCOPE, effectiveTo: null },
+        { effectiveTo: { gt: now } },
+      ],
       user: { tenantId, status: "active" },
     },
-    orderBy: { effectiveTo: "desc" },
+    // owner_acceptance sorts before subscription_exempt, so a permanent grant
+    // is reported in preference to a temporary one.
+    orderBy: [{ scope: "asc" }, { effectiveTo: "desc" }],
     select: {
       id: true,
       userId: true,
