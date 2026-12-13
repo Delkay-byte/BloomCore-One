@@ -153,7 +153,8 @@ describe("trial access", () => {
     expect(await activeWorkspaceTrial(tenant.id)).toBeNull();
     const access = await resolveActorSubscriptionAccess(tenant.id, admin.id);
     expect(access.operable).toBe(false);
-    expect(access.reason).not.toBe("trial");
+    expect(access.reason).toBe("trial_expired");
+    expect(access.billingRequired).toBe(true);
 
     expect(await expireWorkspaceTrial((await prisma.workspaceTrial.findFirstOrThrow()).id)).toBe(true);
     expect((await prisma.workspaceTrial.findFirstOrThrow()).status).toBe("expired");

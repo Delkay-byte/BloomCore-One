@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdminMomo } from "@/lib/tenant";
+import { requireTenantAdminMomo, requireTenantAdminMomoReadOnly } from "@/lib/tenant";
 import { csvCell } from "@/lib/csv";
 import {
   computeCashPosition,
@@ -89,7 +89,7 @@ export async function getConsolidatedReport(input?: {
   from?: string;
   to?: string;
 }): Promise<ConsolidatedResponse> {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
   const period = periodFromInput(input?.from, input?.to);
   const start = new Date(`${period.from}T00:00:00.000Z`);
   const end = new Date(`${period.to}T23:59:59.999Z`);

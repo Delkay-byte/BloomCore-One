@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdminMomo, assertTenantEntity } from "@/lib/tenant";
+import { requireTenantAdminMomo, requireTenantAdminMomoReadOnly, assertTenantEntity } from "@/lib/tenant";
 import { locationDetailsSchema } from "@/lib/validations";
 import { checkPackageLimit } from "@/lib/pricing/limits";
 import { createAuditLog } from "@/lib/audit";
@@ -202,7 +202,7 @@ export async function toggleLocationStatus(
 }
 
 export async function getLocations() {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
   return db.location.findMany({
     where: { tenantId: ctx.tenantId },
     orderBy: { createdAt: "desc" },
