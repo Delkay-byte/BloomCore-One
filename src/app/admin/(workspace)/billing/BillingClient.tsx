@@ -907,7 +907,7 @@ export default function BillingClient({
           </div>
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {plans.map((plan) => {
             const { now, founding, standard } = priceFor(plan);
             const selected = selectedCode === plan.code;
@@ -919,7 +919,7 @@ export default function BillingClient({
                 type="button"
                 onClick={() => setSelectedCode(plan.code)}
                 aria-pressed={selected}
-                className={`relative rounded-xl border p-4 text-left transition-colors ${
+                className={`relative flex min-w-0 flex-col rounded-xl border p-4 text-left transition-colors ${
                   selected
                     ? "border-brand-600 bg-brand-50/60 ring-2 ring-brand-600"
                     : "border-slate-200 bg-white hover:border-brand-300"
@@ -930,9 +930,17 @@ export default function BillingClient({
                     <Check size={11} aria-hidden /> Selected
                   </span>
                 )}
-                <p className="text-sm font-semibold text-slate-900">{plan.name}</p>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">
-                  {money(now)}
+                <p
+                  className={`break-words text-sm font-semibold text-slate-900 ${
+                    selected ? "pr-20" : ""
+                  }`}
+                >
+                  {plan.name}
+                </p>
+                {/* The price and its term wrap onto separate lines inside a narrow
+                    card instead of running past the border into the next card. */}
+                <p className="mt-2 flex flex-wrap items-baseline gap-x-1 text-xl font-semibold leading-tight text-slate-900 sm:text-2xl">
+                  <span className="min-w-0 break-words tabular-nums">{money(now)}</span>
                   <span className="text-sm font-normal text-slate-600">
                     /{plan.billingInterval === "year" ? "year" : "month"}
                   </span>

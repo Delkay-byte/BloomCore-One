@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { unifiedLogin } from "@/lib/actions/auth.actions";
 import PasswordInput from "@/components/PasswordInput";
 import Notice from "@/components/ui/Notice";
@@ -149,12 +149,13 @@ function staleLoginMessage(error: unknown): string {
 }
 
 export default function UnifiedLoginClient({
-  searchParams,
+  role,
+  reason,
 }: {
-  searchParams: Promise<{ role?: string; reason?: string }>;
+  role?: string;
+  reason?: string;
 }) {
-  const sp = use(searchParams);
-  const requested = sp.role?.trim();
+  const requested = role?.trim();
 
   const [selectedRole, setSelectedRole] = useState<RoleKey | null>(
     requested === "customer" || requested === "momo" || requested === "susu"
@@ -174,8 +175,8 @@ export default function UnifiedLoginClient({
 
   const selectedConfig = selectedRole ? ROLE_BY_KEY[selectedRole] : null;
   // Surface the "password reset successful" notice from the ?reason deep link.
-  const passwordReset = sp.reason === "password_reset";
-  const passwordUpgraded = sp.reason === "password_upgraded";
+  const passwordReset = reason === "password_reset";
+  const passwordUpgraded = reason === "password_upgraded";
 
   async function handleSubmit(formData: FormData) {
     // Single-flight: one Turnstile token may be verified exactly once, so a
