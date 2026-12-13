@@ -5,6 +5,7 @@
  * Tests use a dedicated SQLite test database to avoid affecting dev data.
  */
 
+import { afterAll } from "vitest";
 import { randomBytes } from "crypto";
 import { createPrismaClient } from "@/lib/prisma-client";
 
@@ -16,6 +17,22 @@ process.env.BLOOMCORE_REGISTERED_ADDRESS ??= "Synthetic test address, not a real
 
 // Use the test database from environment variable
 export const prisma = createPrismaClient();
+
+/**
+ * Release this file's SQLite handle when it finishes.
+ *
+ * Every test file that imports this module opens its own better-sqlite3
+ * connection to the one shared `tests/test.db`. Without this, a 200-file run
+ * leaves 200 handles pointing at the same file; the writers among them then
+ * queue behind each other *inside* better-sqlite3's default 5000 ms busy
+ * timeout, which is also Vitest's default per-test budget. A blocked statement
+ * therefore consumed the whole test budget and the test was reported as
+ * "timed out" even though the logic was fine. Closing per file removes the
+ * contention instead of raising the timeout to hide it.
+ */
+afterAll(async () => {
+  await prisma.$disconnect();
+});
 
 /**
  * Clean all tables in the correct order to respect foreign key constraints.

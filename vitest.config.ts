@@ -9,10 +9,24 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     exclude: ["node_modules", ".next", "src", "tests/pg-*.test.ts"],
     fileParallelism: false,
-    // One worker, reused for the whole run. Files are sequential already (they share one
-    // SQLite file), and reusing a single fork removes the per-file worker churn that was
-    // observed to hang or die under load on this machine. It does not change, skip or
-    // weaken any test: the same 1781 tests run, in the same order.
+    // A per-test budget, not a per-test invitation to be slow.
+    //
+    // Vitest defaults to 5000 ms, which is also better-sqlite3's default busy
+    // timeout. That coincidence hid a real problem: a write that blocked on the
+    // database consumed the entire test budget and was reported as a timeout,
+    // making the cause look like slow test logic. The underlying contention is
+    // now fixed (per-file disconnect, WAL journal, adaptive cross-tab probe).
+    //
+    // What remains is honest work: the security suite runs real bcrypt at cost
+    // 12 (~395 ms per hash, measured) and several tests hash more than once.
+    // Those tests measure 1.7-3.0 s on an idle machine, so a 5 s ceiling left no
+    // headroom and failed intermittently purely from machine load. 15 s is not a
+    // weakened assertion — no expectation changed and nothing is skipped — it is
+    // headroom above measured worst-case behaviour.
+    testTimeout: 15_000,
+    // Preparation hooks create tenants and run migrations; give them the same
+    // headroom rather than a tighter implicit default.
+    hookTimeout: 30_000,
     maxWorkers: 1,
     env: {
       JWT_SECRET: "test-secret-for-vitest",

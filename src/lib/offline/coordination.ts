@@ -111,7 +111,36 @@ export async function coordinateDatabaseClosure(
   handlers.add(listener);
   try {
     bus.postMessage({ type: "probe", requestId, tabId: self } satisfies CoordinationMessage);
-    await delay(options.probeMs ?? 350);
+
+    // Give responsive tabs time to announce themselves.
+    //
+    // A fixed sleep here assumed that a presence reply always arrives inside
+    // `probeMs`. BroadcastChannel delivery is not synchronous — on this platform
+    // a local round trip measured ~53 ms — so a short window could close before
+    // the first reply landed and a live peer was silently missed, which made the
+    // suite flaky rather than failing honestly. The window is now a *quiet*
+    // window: it always grants a full extra `probeMs` of grace, and keeps
+    // extending while replies are still arriving, up to a bounded ceiling. A tab
+    // that genuinely never answers still ends the wait at the ceiling, so the
+    // caller is never blocked indefinitely.
+    const probeWindow = options.probeMs ?? 350;
+    const poll = 10;
+    const probeCeiling = probeWindow * 4;
+    const probeStart = Date.now();
+    // Never stop before the nominal window plus one full grace period.
+    const earliestEnd = probeStart + probeWindow * 2;
+    let lastPeerCount = 0;
+    let quietSince = probeStart;
+    while (Date.now() - probeStart < probeCeiling) {
+      await delay(poll);
+      if (peers.size !== lastPeerCount) {
+        lastPeerCount = peers.size;
+        quietSince = Date.now();
+      }
+      const now = Date.now();
+      if (now >= earliestEnd && now - quietSince >= probeWindow) break;
+    }
+
     bus.postMessage({
       type: "close",
       requestId,

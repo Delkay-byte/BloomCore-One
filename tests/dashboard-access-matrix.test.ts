@@ -48,6 +48,12 @@ import { resolveSubscriptionAccess } from "@/lib/billing/access";
 import { redirectPathFromError } from "@/lib/errors";
 import { assertBranchAccess } from "@/lib/branch";
 import { db } from "@/lib/db";
+// Imported at module load, not inside a test. A dynamic import here made the
+// first call pay for transforming and evaluating the whole admin login page
+// inside the 5 s per-test budget; under the full suite that transform landed on
+// an already-loaded worker and test 14 timed out while the guard logic itself
+// was fine. The import is unchanged in behaviour: the same real page renders.
+import AdminLoginPage from "@/app/admin/login/page";
 
 async function tenantWithStatus(status: string, modules?: { momo?: boolean; susu?: boolean }) {
   return prisma.businessTenant.create({
@@ -371,8 +377,7 @@ describe("dashboard access matrix — admin card and redirect safety", () => {
   });
 
   async function loginPage(searchParams: Record<string, string>) {
-    const page = (await import("@/app/admin/login/page")).default;
-    return page({ searchParams: Promise.resolve(searchParams) });
+    return AdminLoginPage({ searchParams: Promise.resolve(searchParams) });
   }
 
   it("14. recognises a valid existing owner session without re-authentication", async () => {

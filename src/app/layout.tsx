@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
 import EnvironmentBadge from "@/components/EnvironmentBadge";
+import { getEnvironmentLabel } from "@/lib/environment-label";
 import LegacyHostNotice from "@/components/LegacyHostNotice";
 import TabSessionProvider from "@/components/TabSessionProvider";
 import OfflineBootstrap from "@/components/OfflineBootstrap";
@@ -84,6 +85,9 @@ export default async function RootLayout({
   const host =
     requestHeaders.get("host") ?? requestHeaders.get("x-forwarded-host");
   const showLegacyNotice = shouldShowLegacyHostNotice(host);
+  // Resolved on the server only: the browser bundle has no APP_ENV or
+  // DATABASE_URL, so the client must not compute this itself.
+  const environmentLabel = getEnvironmentLabel();
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -93,7 +97,7 @@ export default async function RootLayout({
           <TabSessionProvider />
           <OfflineBootstrap />
           <OfflineSessionGuard />
-          <EnvironmentBadge />
+          <EnvironmentBadge label={environmentLabel} />
           {children}
         </ToastProvider>
       </body>
