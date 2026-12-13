@@ -19,6 +19,7 @@ import {
 } from "@/lib/billing/workspace-trial";
 import { resolveActorSubscriptionAccess } from "@/lib/billing/access";
 import { packageLimitFor } from "@/lib/pricing/limits";
+import { fulfilPaidSubscription } from "@/lib/payments/zeli-subscriptions";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -196,7 +197,68 @@ describe("trial access", () => {
   });
 });
 
-describe("trial conversion", () => {  it("leaves the trial active and its end unchanged when a payment is only pending", async () => {
+describe("trial conversion", () => {  it("converts through the trusted paid-subscription path and ignores the duplicate webhook", async () => {
+    const { tenant, admin } = await newBusiness();
+    const p = await plan("trial-convert", { locations: 3, staff: 8 });
+    const started = await startWorkspaceTrial({ tenantId: tenant.id, userId: admin.id, planCode: p.code });
+    if (!started.ok) throw new Error("trial did not start");
+    const reference = `TRIAL-CONV-${Date.now()}`;
+    await prisma.zeliSubscription.create({
+      data: {
+        tenantId: tenant.id,
+        planId: p.id,
+        status: "pending_payment",
+        amount: p.price,
+        currency: "GHS",
+        providerReference: reference,
+      },
+    });
+    await prisma.workspaceTrialReminder.create({
+      data: {
+        trialId: started.trial.id,
+        event: "trial_3d",
+        recipientKey: "tenant",
+        channel: "in_app",
+        status: "pending",
+        scheduledFor: new Date(),
+      },
+    });
+    const transaction = {
+      status: "success",
+      reference,
+      amount: Number(p.price) * 100,
+      currency: "GHS",
+      paidAt: new Date().toISOString(),
+      customerCode: "cust_synthetic",
+      metadata: {},
+      id: 1,
+    };
+
+    const first = await fulfilPaidSubscription({
+      reference,
+      eventId: `test-event:${reference}`,
+      eventType: "charge.success",
+      transaction,
+    });
+    expect(first.decision).toBe("processed");
+
+    const converted = await prisma.workspaceTrial.findUniqueOrThrow({ where: { id: started.trial.id } });
+    expect(converted.status).toBe("converted");
+    expect(converted.convertedAt).not.toBeNull();
+    expect(converted.convertedSubscriptionId).not.toBeNull();
+    expect((await prisma.workspaceTrialReminder.findFirstOrThrow()).status).toBe("suppressed");
+
+    const duplicate = await fulfilPaidSubscription({
+      reference,
+      eventId: `test-event:${reference}`,
+      eventType: "charge.success",
+      transaction,
+    });
+    expect(duplicate.decision).toBe("ignored");
+    expect(await prisma.workspaceTrial.count({ where: { tenantId: tenant.id } })).toBe(1);
+  });
+
+  it("leaves the trial active and its end unchanged when a payment is only pending", async () => {
     const { tenant, admin } = await newBusiness();
     const p = await plan();
     const started = await startWorkspaceTrial({ tenantId: tenant.id, userId: admin.id, planCode: p.code });
