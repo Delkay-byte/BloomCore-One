@@ -68,7 +68,11 @@ async function requireShiftActor(): Promise<TenantContext> {
     (await getTenantContext("admin", "momo"));
   if (!ctx) return requireTenantContext("momo", "momo");
   if (!ctx.modules.includes("momo")) redirect("/unauthorized");
-  await enforcePaidOperations(ctx.tenantId, "/unauthorized?reason=payment_required");
+  await enforcePaidOperations(
+    ctx.tenantId,
+    "/unauthorized?reason=payment_required",
+    ctx.userId
+  );
   return ctx;
 }
 

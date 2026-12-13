@@ -30,7 +30,10 @@ import { createAuditLog } from "@/lib/audit";
 import { recordSecurityEvent } from "@/lib/security/events";
 import { resolveEffectiveNotice } from "@/lib/risk-intelligence/notice-resolution";
 import { getTenantContext } from "@/lib/tenant";
-import { billingHref, resolveSubscriptionAccess } from "@/lib/billing/access";
+import {
+  billingHref,
+  resolveActorSubscriptionAccess,
+} from "@/lib/billing/access";
 import { normalizeGhanaPhone } from "@/lib/utils";
 import {
   isAccountNumber,
@@ -283,7 +286,9 @@ export async function login(
       ? "/admin/first-login"
       : "/admin/dashboard";
     if (!issued.payload.forcePasswordReset && user.tenantId) {
-      const access = await resolveSubscriptionAccess(user.tenantId);
+      // Account-aware: an authorised test entitlement is honoured here too, so
+      // a sign-in never contradicts the guards the owner meets one click later.
+      const access = await resolveActorSubscriptionAccess(user.tenantId, user.id);
       if (!access.operable && access.billingRequired) {
         redirectTo = billingHref(access.reason);
       }
@@ -1375,7 +1380,8 @@ export async function adminLogin(
     ? "/admin/first-login"
     : "/admin/dashboard";
   if (!payload.forcePasswordReset && user.tenantId) {
-    const access = await resolveSubscriptionAccess(user.tenantId);
+    // Account-aware, matching the admin sign-in path and every guard.
+    const access = await resolveActorSubscriptionAccess(user.tenantId, user.id);
     if (!access.operable && access.billingRequired) {
       redirectTo = billingHref(access.reason);
     }

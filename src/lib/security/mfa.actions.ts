@@ -27,7 +27,10 @@ import {
   consumeMfaEnrollmentProof,
 } from "@/lib/security/session-store";
 import { createPasswordChangeChallenge } from "@/lib/security/password-change-challenge";
-import { billingHref, resolveSubscriptionAccess } from "@/lib/billing/access";
+import {
+  billingHref,
+  resolveActorSubscriptionAccess,
+} from "@/lib/billing/access";
 
 /**
  * MFA server actions.
@@ -265,7 +268,8 @@ async function issueSessionFromChallenge(challenge: {
   const issued = await issueModuleSession(user.id, sessionModule, true);
   let redirectTo = dashboardFor(sessionModule);
   if (sessionModule === "admin" && user.tenantId && !issued.payload.forcePasswordReset) {
-    const access = await resolveSubscriptionAccess(user.tenantId);
+    // Account-aware: the post-MFA destination must agree with the guards.
+    const access = await resolveActorSubscriptionAccess(user.tenantId, user.id);
     if (!access.operable && access.billingRequired) {
       redirectTo = billingHref(access.reason);
     }

@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import { getAdminSession, isSessionCurrent } from "@/lib/auth";
 import { getTenantContext } from "@/lib/tenant";
-import { billingHref, resolveSubscriptionAccess } from "@/lib/billing/access";
+import {
+  billingHref,
+  resolveActorSubscriptionAccess,
+} from "@/lib/billing/access";
 import AdminLoginForm from "./AdminLoginForm";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +36,9 @@ export default async function AdminLoginPage({
       if (session.forcePasswordReset) redirect("/admin/first-login");
       const ctx = await getTenantContext("admin");
       if (ctx && ctx.role === "admin") {
-        const access = await resolveSubscriptionAccess(ctx.tenantId);
+        // Account-aware so a restored session agrees with the sign-in result
+        // and the workspace guards instead of bouncing to Billing.
+        const access = await resolveActorSubscriptionAccess(ctx.tenantId, ctx.userId);
         if (access.reason === "tenant_unavailable") {
           // Keep the form visible; the login action refuses the workspace with
           // a clear message rather than issuing another unusable session.

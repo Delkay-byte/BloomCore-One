@@ -39,7 +39,7 @@ export async function getTransactionProvenance(
   // business cannot read this record. The subscription gate applies like every
   // other operational surface.
   const ctx = await requireTenantContext("admin");
-  await enforcePaidOperations(ctx.tenantId);
+  await enforcePaidOperations(ctx.tenantId, undefined, ctx.userId);
   const tenantId = ctx.tenantId;
 
   const transaction = await db.momoTransaction.findFirst({
