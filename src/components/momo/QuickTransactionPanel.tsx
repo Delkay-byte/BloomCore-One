@@ -242,7 +242,9 @@ export default function QuickTransactionPanel() {
           }}
           aria-expanded={open}
           aria-controls="quick-transaction-panel"
-          disabled={loading || (!canRecord && !open)}
+          // Always openable: when the day is submitted or missing, the panel
+          // shows the exact blocked reason instead of a dead disabled button.
+          disabled={loading}
           className="btn btn-primary w-full justify-center gap-2 sm:w-auto"
         >
           {open ? <ChevronDown size={18} aria-hidden /> : <Plus size={18} aria-hidden />}
