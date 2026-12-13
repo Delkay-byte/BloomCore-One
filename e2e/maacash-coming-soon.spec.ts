@@ -108,7 +108,7 @@ test.describe("External integration notices", () => {
 
     // Manually recorded MoMo keeps working without any provider notice.
     await page.goto("/admin/ledger");
-    await expect(page.getByRole("heading", { name: "MoMo transaction ledger" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Quick Transactions" })).toBeVisible();
     await expect(page.getByTestId("coming-soon")).toHaveCount(0);
   });
 
