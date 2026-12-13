@@ -159,6 +159,28 @@ describe("trial access", () => {
     expect((await prisma.workspaceTrial.findFirstOrThrow()).status).toBe("expired");
   });
 
+  it("suspends trial-granted Zeli access at trial expiry even if its own expiry is later", async () => {
+    const { tenant, admin } = await newBusiness();
+    const p = await plan();
+    const started = await startWorkspaceTrial({ tenantId: tenant.id, userId: admin.id, planCode: p.code });
+    if (!started.ok) throw new Error("trial did not start");
+    const zeliBefore = await prisma.zeliEntitlement.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    expect(zeliBefore.source).toBe("trial");
+    expect(zeliBefore.status).toBe("active");
+
+    // A deliberately divergent entitlement expiry: the trial is still the
+    // authority for trial-sourced access.
+    await prisma.workspaceTrial.update({
+      where: { id: started.trial.id },
+      data: { startedAt: new Date(Date.now() - 15 * DAY), expiresAt: new Date(Date.now() - DAY) },
+    });
+    expect(await expireWorkspaceTrial(started.trial.id)).toBe(true);
+
+    const zeliAfter = await prisma.zeliEntitlement.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    expect(zeliAfter.status).toBe("suspended");
+    expect(zeliAfter.suspendedAt).not.toBeNull();
+  });
+
   it("shows an exact Ghana-time expiry and never reports a lapsed row as active", async () => {
     expect(formatTrialDateTime(new Date("2026-12-13T23:30:00.000Z"))).toMatch(/23:30/);
     expect(formatTrialDateTime(new Date("2026-12-13T23:30:00.000Z"))).toMatch(/GMT/);

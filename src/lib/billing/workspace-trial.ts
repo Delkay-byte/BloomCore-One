@@ -434,8 +434,7 @@ export async function expireWorkspaceTrial(trialId: string, now: Date = new Date
       select: { id: true, status: true, source: true, expiresAt: true },
     });
     if (
-      zeli && zeli.status === "active" && zeli.source === "trial" &&
-      (!zeli.expiresAt || zeli.expiresAt.getTime() <= now.getTime())
+      zeli && zeli.status === "active" && zeli.source === "trial"
     ) {
       await tx.zeliEntitlement.update({
         where: { id: zeli.id },
