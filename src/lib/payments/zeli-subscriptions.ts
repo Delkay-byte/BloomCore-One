@@ -19,6 +19,7 @@ import {
   type PaystackTransaction,
 } from "./paystack";
 import { getZeliEntitlement } from "@/lib/zeli/entitlements";
+import { convertWorkspaceTrialTx } from "@/lib/billing/workspace-trial";
 import { assertZeliAvailable } from "@/lib/zeli/availability";
 import { normalizeGhanaPhone } from "@/lib/utils";
 import { effectiveMonthlyPrice, consumeFoundingPeriod } from "@/lib/pricing/founding";
@@ -873,7 +874,7 @@ async function initiateMobileMoneyCharge(input: {
         charge.displayText ||
         charge.message ||
         (charge.status === "send_otp"
-          ? "Paystack sent a verification code to your phone. Enter it here to finish the payment."
+          ? "Paystack sent a verification code to your phone. Complete it there to finish the payment."
           : "Approve the payment prompt on your phone, then check the payment status."),
     });
     return {
@@ -1147,7 +1148,7 @@ function pendingCheckout(
     message:
       attempt.reason ||
       (requiredAction === "otp"
-        ? "Paystack sent a verification code to your phone. Enter it here to finish the payment."
+        ? "Paystack sent a verification code to your phone. Complete it there to finish the payment."
         : "A mobile money prompt is waiting on your phone. Approve it, then check the payment status."),
   };
 }
@@ -1366,9 +1367,11 @@ async function reconcileReference(reference: string): Promise<PaymentReconciliat
       return {
         status: "pending",
         message:
-          attempt.requiredAction === "otp"
-            ? "Paystack is still waiting for the verification code on this payment. Enter the code, or check again shortly. Nothing was charged by this check."
-            : attempt.requiredAction === "checkout"
+          attempt.network
+            ? "Paystack is still waiting for authorisation on your phone for this mobile money payment. Complete it on your phone — never enter a PIN or code here — then check again shortly. Nothing was charged by this check."
+            : attempt.requiredAction === "otp"
+              ? "Paystack is still waiting for the verification code on this payment. Enter the code, or check again shortly. Nothing was charged by this check."
+              : attempt.requiredAction === "checkout"
               ? "Paystack has not completed this checkout yet. Reopen the same checkout and finish there, or check again shortly. Nothing was charged by this check."
               : "Paystack has not confirmed this payment yet. Follow the instruction on your phone, then check again. Nothing was charged by this check.",
         state: "pending",
@@ -1532,6 +1535,23 @@ export async function submitZeliChargeOtp(
       "otp_not_expected"
     );
   }
+  if (attempt.network) {
+    // A Mobile Money attempt is authorised on the customer's phone. A code is
+    // never entered on the MaaCash website for these payments, even when the
+    // provider reports that a code step is outstanding.
+    logSecurityEvent({
+      event: "payment.otp_rejected_for_mobile_money",
+      outcome: "blocked",
+      actorType: "user",
+      tenantId: ctx.tenantId,
+      reason: "mobile_money_phone_authorisation",
+      detail: `ref:${reference.slice(0, 18)}`,
+    });
+    throw new SubscriptionError(
+      "Complete the authorisation on your phone, then use Check payment status in MaaCash. MaaCash never asks for a PIN or code here.",
+      "otp_not_expected"
+    );
+  }
 
   let charge;
   try {
@@ -1685,7 +1705,7 @@ export async function submitZeliChargeOtp(
     const reason =
       displayText ||
       providerMessage ||
-      "Paystack sent a verification code to your phone. Enter it here to finish the payment.";
+      "Paystack sent a verification code to your phone. Complete it there to finish the payment.";
     await settleOpenAttempt(attempt.id, {
       state: "pending",
       requiredAction: "otp",
@@ -2151,6 +2171,15 @@ export async function fulfilPaidSubscription(input: {
         return { kind: "processed" as const, reason: addon };
       }
 
+      // A verified base-package payment converts the workspace trial in the
+      // same transaction. Pending or failed payments never reach here, and a
+      // duplicate webhook returns before this point.
+      await convertWorkspaceTrialTx(tx, {
+        tenantId: fresh.tenantId,
+        subscriptionId: fresh.id,
+        convertedAt: verifiedPaidAt,
+      });
+
       const keepManual =
         entitlement?.status === "active" &&
         entitlement.source === "manual" &&
@@ -2520,11 +2549,19 @@ export async function handlePaystackWebhook(
     }
 
     // A signed webhook proves origin, not settlement. Direct mobile money
-    // charges carry the ZELIM prefix, so they require an authoritative
-    // server-side verification: the provider's answer decides the status and
-    // the amount. Hosted-checkout payments keep the verified-webhook path and
-    // are reconciled through the return callback and platform reconciliation.
-    const requiresProviderVerification = reference.startsWith("ZELIM-");
+    // charges require an authoritative server-side verification: the
+    // provider's answer decides the status and the amount. The persisted
+    // charge attempt is the authority for that decision — a reference prefix
+    // alone is not reliable, because an intent provisioned as ZELI- can later
+    // be paid by a direct mobile money charge. The prefix is kept only as a
+    // fallback for a payment with no ledger row. Hosted-checkout payments
+    // keep the verified-webhook path and are reconciled through the return
+    // callback and platform reconciliation.
+    const attemptForReference = await findChargeAttempt(reference);
+    const requiresProviderVerification =
+      attemptForReference != null
+        ? attemptForReference.method === "mobile_money" || Boolean(attemptForReference.network)
+        : reference.startsWith("ZELIM-");
 
     let transaction: PaystackTransaction = {
       status: String(data.status ?? "success"),

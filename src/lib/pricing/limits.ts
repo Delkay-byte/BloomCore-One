@@ -5,6 +5,7 @@ import {
   type EntitlementOverrideView,
 } from "@/lib/billing/entitlement-overrides";
 import { activeAccountEntitlement } from "@/lib/billing/test-entitlements";
+import { activeWorkspaceTrial } from "@/lib/billing/workspace-trial";
 
 /**
  * Package limits are enforced on the server for every create path. A tenant
@@ -35,6 +36,8 @@ export interface PackageLimitResult {
   override?: EntitlementOverrideView | null;
   /** True when an account-scoped test entitlement lifted the limit. */
   accountEntitlement?: boolean;
+  /** True when a live workspace trial supplied the package limits. */
+  trial?: boolean;
 }
 
 export interface PackageLimitOptions {
@@ -57,6 +60,7 @@ export async function packageLimitFor(
   pendingPayment?: boolean;
   override?: EntitlementOverrideView | null;
   accountEntitlement?: boolean;
+  trial?: boolean;
 }> {
   // An explicitly authorised test account is not measured against a package.
   // Checked first so a suspended or pending subscription cannot block it, and
@@ -78,6 +82,22 @@ export async function packageLimitFor(
       plan: { select: { locationLimit: true, staffLimit: true } },
     },
   });
+
+  // A live trial is a genuine package period. It supplies the selected
+  // package's normal limits only when no paid subscription row exists, so a
+  // verified payment always takes precedence.
+  if (!subscription) {
+    const trial = await activeWorkspaceTrial(tenantId);
+    if (trial) {
+      const current = await countForKind(tenantId, kind);
+      return {
+        limit: kind === "locations" ? trial.locationLimit : trial.staffLimit,
+        current,
+        suspended: false,
+        trial: true,
+      };
+    }
+  }
 
   // A pending checkout only blocks a business that has no usable package. Once
   // a live period exists (a manual activation, or a later verified payment) a
@@ -125,7 +145,7 @@ export async function checkPackageLimit(
   kind: PackageLimitKind,
   options: PackageLimitOptions = {}
 ): Promise<PackageLimitResult> {
-  const { limit, current, suspended, pendingPayment, override, accountEntitlement } =
+  const { limit, current, suspended, pendingPayment, override, accountEntitlement, trial } =
     await packageLimitFor(tenantId, kind, options);
   const noun = kind === "locations" ? "location" : "staff account";
 
@@ -150,7 +170,7 @@ export async function checkPackageLimit(
     };
   }
   if (limit === null) {
-    return { allowed: true, limit, current, used: current, override, accountEntitlement };
+    return { allowed: true, limit, current, used: current, override, accountEntitlement, trial };
   }
   if (current >= limit) {
     return {
@@ -163,5 +183,5 @@ export async function checkPackageLimit(
       override,
     };
   }
-  return { allowed: true, limit, current, used: current, override };
+  return { allowed: true, limit, current, used: current, override, trial };
 }

@@ -10,6 +10,7 @@
 
 import { db } from "@/lib/db";
 import { activeAccountEntitlement } from "@/lib/billing/test-entitlements";
+import { activeWorkspaceTrial, formatTrialDateTime } from "@/lib/billing/workspace-trial";
 
 export type SubscriptionAccessReason =
   | "active"
@@ -25,6 +26,10 @@ export type SubscriptionAccessReason =
   | "demo_exempt"
   /** One explicitly authorised account, while its grant is active. */
   | "owner_test_exempt"
+  /** A live 14-day workspace trial for a new business. */
+  | "trial"
+  /** A trial that has ended: read-only access, no new money operations. */
+  | "trial_expired"
   | "tenant_unavailable";
 
 export interface SubscriptionAccess {
@@ -169,6 +174,40 @@ export async function resolveSubscriptionAccess(
     });
   }
 
+  // A live trial is a real package period for a new business. It is checked
+  // after paid access and grace so a verified payment always wins, and before
+  // a leftover pending checkout so an active trial is not shown as blocked.
+  const trial = await activeWorkspaceTrial(tenantId, now);
+  if (trial) {
+    return result("trial", {
+      operable: true,
+      billingRequired: false,
+      headline: `${trial.planName} trial active`,
+      detail: `Your free trial runs until ${formatTrialDateTime(trial.expiresAt)} (Africa/Accra). Package features and limits apply. Choose a package in Billing & Plan at any time.`,
+    });
+  }
+
+  // A trial that has ended is a read-only state, not a lost account. It is
+  // recognised explicitly so the middleware can keep history, reports, the
+  // dashboard and Billing reachable while still blocking new operations.
+  const latestTrial = await db.workspaceTrial.findFirst({
+    where: { tenantId },
+    orderBy: { createdAt: "desc" },
+    select: { status: true, expiresAt: true, plan: { select: { name: true } } },
+  });
+  if (
+    latestTrial &&
+    (latestTrial.status === "expired" ||
+      (latestTrial.status === "active" && latestTrial.expiresAt && latestTrial.expiresAt.getTime() <= nowMs))
+  ) {
+    return result("trial_expired", {
+      operable: false,
+      headline: "Your free trial has ended",
+      detail:
+        "Your history, reports and Billing & Plan remain available. New money operations need an active package. Nothing has been deleted.",
+    });
+  }
+
   const pending = subscriptions.find((subscription) => PENDING.has(subscription.status));
   if (pending) {
     return result("pending_payment", {
@@ -308,6 +347,8 @@ export async function resolveActorSubscriptionAccess(
     operable: true,
     billingRequired: false,
     headline: "Authorised test account",
-    detail: `This account is authorised for testing until ${entitlement.effectiveTo.toISOString().slice(0, 10)}. Package-gated features are available without a package; records, roles and financial controls are unchanged.`,
+    detail: entitlement.effectiveTo
+      ? `This account is authorised for testing until ${entitlement.effectiveTo.toISOString().slice(0, 10)}. Package-gated features are available without a package; records, roles and financial controls are unchanged.`
+      : "This account is permanently authorised for owner acceptance testing, until a platform administrator revokes it. Package-gated features are available without a package; records, roles and financial controls are unchanged.",
   });
 }

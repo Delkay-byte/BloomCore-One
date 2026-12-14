@@ -12,6 +12,7 @@ import {
   checkZeliMobileMoneyStatus,
   handlePaystackWebhook,
   startZeliMobileMoneyCharge,
+  submitZeliChargeOtp,
 } from "@/lib/payments/zeli-subscriptions";
 
 /**
@@ -226,6 +227,31 @@ describe("mobile money charge initiation", () => {
     expect(body.amount).toBe("19900");
     expect(body.currency).toBe("GHS");
     expect(body.mobile_money).toEqual({ phone: "0551234987", provider: "vod" });
+  });
+
+  it("sanitises provider wording before it can be stored or shown", async () => {
+    mockPaystack({
+      charge: {
+        status: "pay_offline",
+        displayText: "Approve on your phone. Help: help@maacash.example or 0551234987 sk_test_leakedkey",
+        message: "Call +233551234987 or see https://paystack.example/x",
+      },
+    });
+    const charge = await chargeMobileMoney({
+      email: "owner@example.com",
+      amountSubunit: 19_900,
+      currency: "GHS",
+      phone: "0551234987",
+      provider: "mtn",
+      reference: "ZELI-abc-123456",
+      metadata: {},
+    });
+    // Useful instruction survives; sensitive fragments do not.
+    expect(charge.displayText).toContain("Approve on your phone");
+    expect(charge.displayText).not.toContain("help@maacash.example");
+    expect(charge.displayText).not.toContain("0551234987");
+    expect(charge.displayText).not.toContain("sk_test_leakedkey");
+    expect(charge.message).not.toContain("+233551234987");
   });
 
   it("refuses a non-GHS currency, bad provider and malformed phone", async () => {
@@ -542,5 +568,87 @@ describe("webhook handling for mobile money", () => {
     expect(event?.reason).toBe("unknown_reference");
     expect(event?.tenantId).toBeNull();
     expect(event?.subscriptionId).toBeNull();
+  });
+
+  it("verifies a direct MoMo charge even when the reference has no ZELIM prefix", async () => {
+    await seedPlan();
+    const ctx = await contextFor();
+    mockPaystack({ charge: { status: "pay_offline" } });
+    const charge = await startZeliMobileMoneyCharge(ctx, "zeli-monthly", {
+      phone: "0551234987",
+      provider: "vod",
+    });
+    // Simulate an intent provisioned before the direct charge was chosen:
+    // the reference is ZELI-... while the persisted attempt is mobile_money.
+    expect(charge.reference.startsWith("ZELIM-")).toBe(true);
+    const renamed = charge.reference.replace("ZELIM-", "ZELI-");
+    await prisma.$transaction([
+      prisma.zeliSubscription.update({
+        where: { providerReference: charge.reference },
+        data: { providerReference: renamed },
+      }),
+      prisma.zeliChargeAttempt.update({
+        where: { reference: charge.reference },
+        data: { reference: renamed },
+      }),
+    ]);
+
+    // The webhook payload claims a different amount. Verification must be
+    // consulted (because the attempt is mobile_money) and must win: 500,
+    // no activation, even though the signed payload said success.
+    const raw = JSON.stringify({
+      event: "charge.success",
+      data: { id: 55510, reference: renamed, amount: 100, currency: "GHS", status: "success" },
+    });
+    const calls = mockPaystack({
+      verify: { status: "success", amountMinor: 100, id: 55510 },
+    });
+
+    const result = await handlePaystackWebhook(raw, legacySignature(raw));
+    expect(result.status).toBe(500);
+    expect(calls.some((call) => call.url.includes("/transaction/verify/"))).toBe(true);
+
+    const row = await prisma.zeliSubscription.findUniqueOrThrow({
+      where: { providerReference: renamed },
+    });
+    expect(row.paidAt).toBeNull();
+    expect(row.status).not.toBe("active");
+    expect(await prisma.zeliEntitlement.count()).toBe(0);
+  });
+
+  it("tells a pending Mobile Money customer to authorise on the phone, never here", async () => {
+    await seedPlan();
+    const ctx = await contextFor();
+    mockPaystack({ charge: { status: "send_otp" } });
+    const charge = await startZeliMobileMoneyCharge(ctx, "zeli-monthly", {
+      phone: "0551234987",
+      provider: "atl",
+    });
+    expect(charge.requiredAction).toBe("otp");
+
+    // Paystack reports an unfinished charge as abandoned during the window.
+    mockPaystack({ verify: { status: "abandoned", amountMinor: 19_900, id: 90211 } });
+    const result = await checkZeliMobileMoneyStatus(ctx, charge.reference);
+    expect(result.status).toBe("pending");
+    expect(result.message).toMatch(/on your phone/i);
+    expect(result.message).toMatch(/never enter a PIN or code here/i);
+    expect(result.message).not.toMatch(/Enter the code/i);
+  });
+
+  it("refuses a website code for a Mobile Money attempt at the server action", async () => {
+    await seedPlan();
+    const ctx = await contextFor();
+    const calls = mockPaystack({ charge: { status: "send_otp" } });
+    const charge = await startZeliMobileMoneyCharge(ctx, "zeli-monthly", {
+      phone: "0551234987",
+      provider: "mtn",
+    });
+
+    const error = await submitZeliChargeOtp(ctx, charge.reference, "123456").catch(
+      (caught) => caught
+    );
+    expect(error).toMatchObject({ code: "otp_not_expected" });
+    expect(error.message).toMatch(/on your phone/i);
+    expect(calls.some((call) => call.url.includes("/charge/submit_otp"))).toBe(false);
   });
 });

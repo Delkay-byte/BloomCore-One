@@ -2597,6 +2597,7 @@ model BusinessTenant {
   manualSubscriptionPayments   ManualSubscriptionPayment[]
   subscriptionEntitlementOverrides SubscriptionEntitlementOverride[]
   accountEntitlements              AccountEntitlement[]
+  workspaceTrials                  WorkspaceTrial[]
 
   @@index([status])
   @@index([onboardingStatus])
@@ -3169,6 +3170,7 @@ model ZeliPlan {
   updatedAt        DateTime @updatedAt
 
   subscriptions       ZeliSubscription[]
+  workspaceTrials     WorkspaceTrial[]
   foundingAllocations FoundingAllocation[]
   manualPayments      ManualSubscriptionPayment[]
 
@@ -3404,18 +3406,26 @@ model AccountEntitlement {
   id       String @id @default(cuid())
   tenantId String
   userId   String
-  /// subscription_exempt — the only scope implemented today.
+  /// subscription_exempt (time-bound) | owner_acceptance (permanent until revoked)
   scope    String @default("subscription_exempt")
   /// active | revoked
   status   String @default("active")
   reason   String
   /// Who authorised it. Deployment/operator identity, never a client value.
   grantedByEmail String
+  /// Exact platform superadmin identity for owner_acceptance grants.
+  grantedByPlatformAdminId String?
   effectiveFrom  DateTime @default(now())
-  effectiveTo    DateTime
+  /// Null only for the dedicated owner_acceptance scope. Ordinary grants keep
+  /// the 1-365 day term enforced by the application and a database check.
+  effectiveTo    DateTime?
   revokedAt      DateTime?
   revokedByEmail String?
+  revokedByPlatformAdminId String?
   revokeReason   String?
+  /// Set only while an owner_acceptance grant is active. The unique index makes
+  /// a second active permanent grant for the same account impossible.
+  activeKey      String?  @unique
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -3425,6 +3435,80 @@ model AccountEntitlement {
   @@index([userId, scope, status])
   @@index([tenantId, status])
   @@index([effectiveTo])
+}
+
+/// One free-trial lifecycle for a business workspace.
+///
+/// This is deliberately separate from AccountEntitlement and from
+/// ZeliSubscription: a trial is neither a permanent operator exception nor a
+/// paid subscription, and no fake payment row is created to represent it.
+/// `standardKey` is "standard" for the one ordinary trial a tenant may ever
+/// receive. Privileged additional trials leave it NULL, and SQL unique
+/// semantics allow many NULLs while still forbidding a second "standard".
+model WorkspaceTrial {
+  id        String @id @default(cuid())
+  tenantId  String
+  planId    String
+  /// Snapshot for display even if the catalogue row is later archived.
+  planCode  String
+  /// pending | active | converted | expired | cancelled
+  status    String @default("pending")
+  /// "standard" for the ordinary 14-day trial; NULL for a privileged one.
+  standardKey String?
+  activatedByUserId String?
+  activatedByEmail  String?
+  /// Server-recorded activation time. The expiry is always startedAt + 14 days
+  /// for the ordinary trial, enforced by a PostgreSQL check.
+  startedAt   DateTime?
+  expiresAt   DateTime?
+  convertedAt DateTime?
+  convertedSubscriptionId String?
+  cancelledAt DateTime?
+  cancelledByEmail String?
+  cancellationReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan   ZeliPlan      @relation(fields: [planId], references: [id])
+  reminders WorkspaceTrialReminder[]
+
+  @@unique([tenantId, standardKey])
+  @@index([status, expiresAt])
+  @@index([tenantId, createdAt])
+}
+
+/// Durable delivery record for one trial reminder, recipient and channel.
+///
+/// The unique identity makes a repeated sweep, a restart or two application
+/// instances unable to deliver the same message twice. A failed email keeps its
+/// row and is retried with backoff; a converted or cancelled trial suppresses
+/// anything still pending.
+model WorkspaceTrialReminder {
+  id        String @id @default(cuid())
+  trialId   String
+  /// trial_3d | trial_1d | trial_expiry
+  event     String
+  /// User id for email, "tenant" for the shared in-app notification.
+  recipientKey String
+  /// in_app | email
+  channel   String
+  /// pending | sent | failed | suppressed
+  status    String @default("pending")
+  attempts  Int    @default(0)
+  lastError String?
+  providerMessageId String?
+  scheduledFor DateTime
+  nextAttemptAt DateTime?
+  sentAt    DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  trial WorkspaceTrial @relation(fields: [trialId], references: [id], onDelete: Cascade)
+
+  @@unique([trialId, event, recipientKey, channel])
+  @@index([status, nextAttemptAt])
+  @@index([trialId, event])
 }
 
 /// One durable record per provider reference, used as the concurrency guard

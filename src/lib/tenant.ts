@@ -391,6 +391,22 @@ export async function requireTenantAdminMomo(): Promise<TenantContext> {
   return ctx;
 }
 
+/**
+ * Read-only MoMo guard for historical viewing after a trial ends.
+ *
+ * Preserves authentication, role, module entitlement and tenant scope. It
+ * permits only an operable package or the explicit `trial_expired` read-only
+ * state; every other blocked state still redirects to Billing. It must never
+ * be used by a write action.
+ */
+export async function requireTenantAdminMomoReadOnly(): Promise<TenantContext> {
+  const ctx = await requireTenantContext("admin", "momo");
+  if (ctx.role !== "admin") redirect("/unauthorized");
+  const access = await resolveActorSubscriptionAccess(ctx.tenantId, ctx.userId);
+  if (access.operable || access.reason === "trial_expired") return ctx;
+  redirect(`/admin/billing?payment=required&state=${encodeURIComponent(access.reason)}`);
+}
+
 /** Require a tenant admin WITH the Susu module entitled. */
 export async function requireTenantAdminSusu(): Promise<TenantContext> {
   const ctx = await requireTenantContext("admin", "susu");

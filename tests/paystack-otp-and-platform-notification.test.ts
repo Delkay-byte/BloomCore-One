@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma, cleanDatabase, createTestAdmin, createTestTenant } from "./setup";
 import type { TenantContext } from "@/lib/tenant";
 import {
+  checkZeliMobileMoneyStatus,
   submitZeliChargeOtp,
   startZeliMobileMoneyCharge,
   SubscriptionError,
@@ -137,6 +138,14 @@ async function openOtpAttempt(ctx: TenantContext): Promise<string> {
     provider: "mtn",
   });
   expect(charge.requiredAction).toBe("otp");
+  // The website code form exists only for earlier direct-charge attempts that
+  // recorded no chosen network. New Mobile Money attempts always carry one
+  // and are authorised on the customer's phone instead. Model that older
+  // attempt shape here so the legacy completion path stays covered.
+  await prisma.zeliChargeAttempt.update({
+    where: { reference: charge.reference },
+    data: { network: null },
+  });
   return charge.reference;
 }
 
@@ -148,6 +157,55 @@ beforeEach(async () => {
   vi.stubEnv("NEXTAUTH_URL", "https://maacash.bloomcoretech.com");
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("PLATFORM_PAYMENT_NOTIFICATION_EMAIL", NOTIFY_TO);
+});
+
+describe("Mobile Money attempts never collect a code on the website", () => {
+  it("rejects a website code for a network-tagged Mobile Money attempt", async () => {
+    const ctx = await contextFor();
+    await seedPlan();
+    const { calls } = mockProviders({ chargeStatus: "send_otp" });
+    const charge = await startZeliMobileMoneyCharge(ctx, "zeli-monthly", {
+      phone: "0551234987",
+      provider: "mtn",
+    });
+    expect(charge.requiredAction).toBe("otp");
+
+    const attempt = await prisma.zeliChargeAttempt.findUniqueOrThrow({
+      where: { reference: charge.reference },
+    });
+    expect(attempt.network).toBe("mtn");
+    expect(attempt.requiredAction).toBe("otp");
+
+    const error = await submitZeliChargeOtp(ctx, charge.reference, "123456").catch(
+      (caught) => caught
+    );
+    expect(error).toBeInstanceOf(SubscriptionError);
+    expect(error.code).toBe("otp_not_expected");
+    expect(error.message).toMatch(/on your phone/i);
+    expect(error.message).toMatch(/Check payment status/i);
+    // The code was never forwarded to Paystack and the attempt stays open.
+    expect(calls.some((call) => call.url.includes("/charge/submit_otp"))).toBe(false);
+    const after = await prisma.zeliChargeAttempt.findUniqueOrThrow({
+      where: { reference: charge.reference },
+    });
+    expect(after.state).toBe("pending");
+    expect(after.requiredAction).toBe("otp");
+  });
+
+  it("keeps the entered-code wording only for a legacy attempt with no network", async () => {
+    const ctx = await contextFor();
+    const { calls } = mockProviders({ chargeStatus: "send_otp" });
+    const reference = await openOtpAttempt(ctx);
+    // Paystack reports the unfinished charge as abandoned while the customer
+    // is still expected to act; the attempt stays inside its window.
+    const second = mockProviders({ verifyStatus: "abandoned" });
+
+    const result = await checkZeliMobileMoneyStatus(ctx, reference);
+    expect(result.status).toBe("pending");
+    expect(result.message).toMatch(/Enter the code/i);
+    expect(second.calls.some((call) => call.url.includes("/charge/submit_otp"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/charge/submit_otp"))).toBe(false);
+  });
 });
 
 describe("mobile money send_otp", () => {

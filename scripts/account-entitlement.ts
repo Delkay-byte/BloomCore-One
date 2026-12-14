@@ -105,7 +105,11 @@ async function diagnose(email: string) {
   console.log("Account test entitlement");
   console.log(
     entitlement
-      ? `  active · expires ${entitlement.effectiveTo.toISOString().slice(0, 10)} · granted by ${entitlement.grantedByEmail}`
+      ? `  active · ${
+          entitlement.effectiveTo
+            ? `expires ${entitlement.effectiveTo.toISOString().slice(0, 10)}`
+            : "permanent until revoked"
+        } · ${entitlement.scope} · granted by ${entitlement.grantedByEmail}`
       : "  none"
   );
   console.log("Decision");
@@ -153,9 +157,11 @@ async function grant(email: string) {
     return 1;
   }
   console.log(
-    `Granted ${result.entitlement!.scope} to ${maskEmail(user.email)} until ${result.entitlement!.effectiveTo
-      .toISOString()
-      .slice(0, 10)}.`
+    `Granted ${result.entitlement!.scope} to ${maskEmail(user.email)}${
+      result.entitlement!.effectiveTo
+        ? ` until ${result.entitlement!.effectiveTo.toISOString().slice(0, 10)}`
+        : " permanently (revocable by a platform superadmin)"
+    }.`
   );
   console.log("No subscription or payment record was created or changed.");
   return 0;

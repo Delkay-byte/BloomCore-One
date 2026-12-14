@@ -587,6 +587,17 @@ export async function middleware(request: NextRequest) {
     asserted.blocked &&
     !subscriptionExempt.some((route) => pathname.startsWith(route))
   ) {
+    // An ended trial keeps read-only access to its own history, reports,
+    // dashboard and Billing. Only GET/HEAD is exempt: a server action or form
+    // post still hits the ordinary write guards.
+    const trialReadOnly =
+      asserted.reason === "trial_expired" &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      ["/admin/dashboard", "/admin/history", "/admin/reports", "/admin/audit", "/admin/billing"].some(
+        (route) => pathname === route || pathname.startsWith(route + "/")
+      );
+    if (trialReadOnly) return res();
+
     if (pathModule === "admin") {
       return redirectTo(
         `/admin/billing?payment=required&state=${encodeURIComponent(asserted.reason)}`

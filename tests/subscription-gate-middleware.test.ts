@@ -214,6 +214,42 @@ describe("subscription gate", () => {
     await expect(res.json()).resolves.toEqual({ error: "assertion_refresh_required" });
   });
 
+  it("keeps read-only history and reports reachable after a trial ends", async () => {
+    const assertion = await assertionFor({
+      subscription: { ok: false, reason: "trial_expired" },
+    });
+    for (const pathname of ["/admin/history", "/admin/reports", "/admin/dashboard", "/admin/billing"]) {
+      const res = await middleware(request(pathname, assertion));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("location")).toBeNull();
+    }
+  });
+
+  it("does not turn an ended trial into access to operational pages or writes", async () => {
+    const assertion = await assertionFor({
+      subscription: { ok: false, reason: "trial_expired" },
+    });
+    const operational = await middleware(request("/admin/locations", assertion));
+    expect(operational.status).toBe(307);
+    expect(operational.headers.get("location")).toContain("/admin/billing");
+
+    const write = new NextRequest("http://localhost:3000/admin/history", {
+      method: "POST",
+      headers: { [TAB_ASSERTION_HEADER]: assertion },
+    });
+    const res = await middleware(write);
+    expect(res.status).toBe(307);
+  });
+
+  it("does not exempt ordinary unpaid accounts from the read-only rule", async () => {
+    const assertion = await assertionFor({
+      subscription: { ok: false, reason: "pending_payment" },
+    });
+    const res = await middleware(request("/admin/history", assertion));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toContain("state=pending_payment");
+  });
+
   it("serves the refresh bridge itself without an assertion", async () => {
     const res = await middleware(request("/auth/refresh?next=%2Fadmin%2Fdashboard"));
     expect(res.status).toBe(200);
