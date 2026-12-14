@@ -49,6 +49,7 @@ model User {
   recordedContributions    Contribution[]           @relation("RecordedContributions")
   receivedContributions    Contribution[]           @relation("ReceivedContributions")
   recordedMomoTransactions MomoTransaction[]        @relation("MomoTransactionRecordedBy")
+  accountEntitlements      AccountEntitlement[]
 
   tenant BusinessTenant? @relation(fields: [tenantId], references: [id])
 
@@ -2595,6 +2596,7 @@ model BusinessTenant {
   supportRequests              SupportRequest[]
   manualSubscriptionPayments   ManualSubscriptionPayment[]
   subscriptionEntitlementOverrides SubscriptionEntitlementOverride[]
+  accountEntitlements              AccountEntitlement[]
 
   @@index([status])
   @@index([onboardingStatus])
@@ -3384,6 +3386,44 @@ model SubscriptionEntitlementOverride {
 
   @@unique([subscriptionId, feature])
   @@index([tenantId, feature, status])
+  @@index([effectiveTo])
+}
+
+/// A single named account that the owner has authorised for testing.
+///
+/// This is deliberately narrower than a subscription, a package or a tenant
+/// exemption. It grants one thing only: the package gate and the package
+/// limits are skipped for that account while the grant is active. It never
+/// grants a role, never changes a subscription record, never marks anything as
+/// paid, and never applies to another account in the same tenant.
+///
+/// Every grant carries the reason, the authorising owner, and an end date, so
+/// the exception is visible in the audit trail and expires on its own. A row
+/// that is revoked or expired is inert: the ordinary package rules apply again.
+model AccountEntitlement {
+  id       String @id @default(cuid())
+  tenantId String
+  userId   String
+  /// subscription_exempt — the only scope implemented today.
+  scope    String @default("subscription_exempt")
+  /// active | revoked
+  status   String @default("active")
+  reason   String
+  /// Who authorised it. Deployment/operator identity, never a client value.
+  grantedByEmail String
+  effectiveFrom  DateTime @default(now())
+  effectiveTo    DateTime
+  revokedAt      DateTime?
+  revokedByEmail String?
+  revokeReason   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, scope, status])
+  @@index([tenantId, status])
   @@index([effectiveTo])
 }
 

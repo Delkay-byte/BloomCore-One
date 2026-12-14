@@ -9,6 +9,7 @@
  */
 
 import { db } from "@/lib/db";
+import { activeAccountEntitlement } from "@/lib/billing/test-entitlements";
 
 export type SubscriptionAccessReason =
   | "active"
@@ -22,6 +23,8 @@ export type SubscriptionAccessReason =
   | "suspended"
   | "none"
   | "demo_exempt"
+  /** One explicitly authorised account, while its grant is active. */
+  | "owner_test_exempt"
   | "tenant_unavailable";
 
 export interface SubscriptionAccess {
@@ -273,4 +276,38 @@ export function isDemoTenantCode(code: string | null | undefined): boolean {
 /** Build the safe Billing & Plan destination for a blocked state. */
 export function billingHref(reason: SubscriptionAccessReason): string {
   return `/admin/billing?payment=required&state=${encodeURIComponent(reason)}`;
+}
+
+/**
+ * Resolve access for a known, authenticated account.
+ *
+ * Identical to `resolveSubscriptionAccess` except that an active account-scoped
+ * test entitlement is honoured. The account id must come from the verified
+ * session: this function performs no email lookup and reads nothing from the
+ * request body, so a browser cannot select the exception for itself.
+ *
+ * The tenant-level checks still run first. A workspace that the platform has
+ * closed stays closed, and an ordinary account in the same tenant is unaffected.
+ */
+export async function resolveActorSubscriptionAccess(
+  tenantId: string,
+  userId: string | null | undefined,
+  now: Date = new Date()
+): Promise<SubscriptionAccess> {
+  const base = await resolveSubscriptionAccess(tenantId, now);
+  if (base.operable || !userId) return base;
+
+  // A closed or unavailable workspace is not a billing state and is never
+  // overridden by a test entitlement.
+  if (base.reason === "tenant_unavailable") return base;
+
+  const entitlement = await activeAccountEntitlement(userId, tenantId, now);
+  if (!entitlement) return base;
+
+  return result("owner_test_exempt", {
+    operable: true,
+    billingRequired: false,
+    headline: "Authorised test account",
+    detail: `This account is authorised for testing until ${entitlement.effectiveTo.toISOString().slice(0, 10)}. Package-gated features are available without a package; records, roles and financial controls are unchanged.`,
+  });
 }

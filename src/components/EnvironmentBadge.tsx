@@ -3,37 +3,16 @@
 import { usePathname } from "next/navigation";
 import { isPublicMarketingRoute } from "@/lib/public-routes";
 
-function getEnvironmentLabel(): string | null {
-  // Explicit APP_ENV takes priority (set in hosting environment)
-  const appEnv = process.env.APP_ENV;
-  if (appEnv) {
-    // Only show recognized values; "production" means no badge
-    const known = ["DEVELOPMENT", "STAGING", "PILOT", "TEST"];
-    if (known.includes(appEnv.toUpperCase())) return appEnv.toUpperCase();
-    if (appEnv === "production") return null;
-  }
-
-  // Fall back to NODE_ENV + DATABASE_URL detection
-  const env = process.env.NODE_ENV;
-  if (env === "production") {
-    // In production, check DATABASE_URL to determine if PILOT
-    const dbUrl = process.env.DATABASE_URL || "";
-    if (dbUrl.includes("bik_pilot")) return "PILOT";
-    // Production with no explicit APP_ENV and no pilot DB = no badge
-    return null;
-  }
-  if (env === "test") return "TEST";
-
-  // Non-production: check DATABASE_URL for environment hints
-  const dbUrl = process.env.DATABASE_URL || "";
-  if (dbUrl.includes("bik_pilot") || dbUrl.includes("5433")) return "PILOT";
-  if (dbUrl.includes("bik_prestige") && dbUrl.includes("postgresql")) return "STAGING";
-  return "DEVELOPMENT";
-}
-
-export default function EnvironmentBadge() {
+/**
+ * Internal deployment marker.
+ *
+ * The label is resolved on the server by `getEnvironmentLabel()` and passed in,
+ * so the server render and the hydration render are identical. Reading the
+ * environment here instead made the server draw the badge and the browser draw
+ * nothing, which is a structural hydration mismatch.
+ */
+export default function EnvironmentBadge({ label }: { label: string | null }) {
   const pathname = usePathname();
-  const label = getEnvironmentLabel();
   if (!label) return null;
 
   // The badge is an internal deployment marker. It never appears on the

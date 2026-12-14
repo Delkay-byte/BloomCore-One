@@ -20,16 +20,25 @@ import { SignJWT } from "jose";
 import { middleware } from "../src/middleware";
 import { createTabAssertion, TAB_ASSERTION_HEADER } from "@/lib/security/tab-assertion";
 import { verifyTabProof } from "@/lib/security/tab-proof";
-import { resolveSubscriptionAccess } from "@/lib/billing/access";
+import {
+  resolveActorSubscriptionAccess,
+  resolveSubscriptionAccess,
+} from "@/lib/billing/access";
 import type { JwtPayload } from "@/lib/auth";
 
 // The assertion route's two dependencies are the proof check and the
 // server-side subscription classifier; both are stubbed so the route's own
 // decision (how long the assertion may live) is what is under test.
+//
+// The route resolves access per account (`resolveActorSubscriptionAccess`) so
+// that an authorised account is not gated by a claim its own guards allow. The
+// account-aware resolver is the one stubbed here; `resolveSubscriptionAccess`
+// stays stubbed for the tenant-level classifier tests.
 vi.mock("@/lib/security/tab-proof", () => ({ verifyTabProof: vi.fn() }));
 vi.mock("@/lib/billing/access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/billing/access")>()),
   resolveSubscriptionAccess: vi.fn(),
+  resolveActorSubscriptionAccess: vi.fn(),
 }));
 
 function payload(
@@ -261,7 +270,7 @@ describe("subscription state resolution at the assertion route", () => {
         sessionId: randomUUID(),
         module: "admin",
       } as never);
-      vi.mocked(resolveSubscriptionAccess).mockResolvedValue({
+      vi.mocked(resolveActorSubscriptionAccess).mockResolvedValue({
         operable,
         reason: operable ? "active" : "pending_payment",
       } as never);
@@ -271,6 +280,34 @@ describe("subscription state resolution at the assertion route", () => {
       const body = (await res.json()) as { assertionExpiresIn: number };
       expect(body.assertionExpiresIn).toBe(expectedTtl);
     }
+  });
+
+  it("resolves access for the verified account, so an entitlement is not overridden by the tenant", async () => {
+    const { POST } = await import("@/app/api/auth/tab/assertion/route");
+    const signedIn = payload();
+    vi.mocked(verifyTabProof).mockResolvedValue({
+      payload: signedIn,
+      credentialId: "cred-1",
+      sessionId: randomUUID(),
+      module: "admin",
+    } as never);
+    // The account-aware resolver is what the route must consult: it applies the
+    // account exception on top of the tenant rule. If the route still called the
+    // tenant-only classifier, this stub would never be reached and the anchor
+    // below would fail.
+    vi.mocked(resolveActorSubscriptionAccess).mockResolvedValue({
+      operable: true,
+      reason: "owner_test_exempt",
+    } as never);
+
+    const res = await POST();
+    expect(res.status).toBe(200);
+    expect(vi.mocked(resolveActorSubscriptionAccess)).toHaveBeenCalledWith(
+      signedIn.tenantId,
+      signedIn.userId
+    );
+    const body = (await res.json()) as { assertionExpiresIn: number };
+    expect(body.assertionExpiresIn).toBe(120);
   });
 
   it("refuses to mint an assertion without a valid proof", async () => {

@@ -78,7 +78,7 @@ export default function AdminLedgerPage() {
       setOptions(result.filters);
       setTotal(result.total);
     } catch {
-      setError("The ledger could not be loaded.");
+      setError("Quick Transactions could not be loaded.");
     } finally {
       setLoading(false);
     }
@@ -121,10 +121,10 @@ export default function AdminLedgerPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">MoMo transaction ledger</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Quick Transactions</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Operator-recorded operational entries. These records are manually
-            captured and are not provider-verified statements.
+            Every customer transaction your agents recorded. Entries are captured by
+            staff and are not provider-verified statements.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -347,8 +347,8 @@ export default function AdminLedgerPage() {
 
       <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
         <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden />
-        Manual records. No telco or aggregator connection is configured, so this
-        ledger never claims a real-time provider balance or confirmation.
+        Manual records. No telco or aggregator connection is configured, so these
+        entries never claim a real-time provider balance or confirmation.
       </p>
 
       {reverseFor && (

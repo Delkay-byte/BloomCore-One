@@ -61,7 +61,7 @@ export const navSections: NavSection[] = [
     items: [
       { href: "/admin/locations", label: "Locations", icon: MapPin },
       { href: "/admin/workers", label: "Workers", icon: Users },
-      { href: "/admin/ledger", label: "Transaction Ledger", icon: BookText },
+      { href: "/admin/ledger", label: "Quick Transactions", icon: BookText },
       { href: "/admin/transfers", label: "Cash & Float", icon: Vault },
       { href: "/admin/liquidity", label: "Branch Liquidity", icon: Scale },
       { href: "/admin/reconciliation", label: "Reconciliation", icon: FileSearch },

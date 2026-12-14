@@ -34,7 +34,8 @@ import {
   resolveStoredDifference,
 } from "@/lib/momo-reconciliation";
 import { sumExpenseLines } from "@/lib/expense-lines";
-import MomoLedgerPanel from "@/components/momo/MomoLedgerPanel";
+import QuickTransactionSummary from "@/components/momo/QuickTransactionSummary";
+import DayFiguresPanel from "@/components/momo/DayFiguresPanel";
 import type { LedgerSummary } from "@/lib/momo-ledger";
 import { SuccessTick } from "@/components/ui/SuccessTick";
 import Notice from "@/components/ui/Notice";
@@ -633,7 +634,7 @@ export default function DailyAccountFormPage() {
         >
           <ArrowLeft size={15} aria-hidden /> Back to dashboard
         </button>
-        <MomoLedgerPanel accountId={account.id} status={account.status} />
+        <QuickTransactionSummary accountId={account.id} status={account.status} />
         {account.reconciliationFlags && account.reconciliationFlags.length > 0 && (
           <section
             className="rounded-2xl border border-amber-300 bg-amber-50 p-4"
@@ -1179,11 +1180,10 @@ export default function DailyAccountFormPage() {
             </div>
           </section>
 
-          <MomoLedgerPanel
+          <QuickTransactionSummary
             accountId={account.id}
             status={account.status}
             onSummaryChange={setLedgerSummary}
-            onAccountUpdated={() => void loadAccount()}
           />
 
           {/* END OF DAY — green/teal */}
@@ -1337,8 +1337,11 @@ export default function DailyAccountFormPage() {
                 </>
               )}
               {isLedger && (
+                <DayFiguresPanel accountId={account.id} onSummaryChange={setLedgerSummary} />
+              )}
+              {isLedger && (
                 <div className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-sm text-sky-950">
-                  <p className="font-semibold">Commission, debts, other income, airtime and expenses come from the transaction ledger.</p>
+                  <p className="font-semibold">Commission, debts, other income, airtime and expenses come from today&apos;s recorded entries.</p>
                   <p className="mt-1 text-xs text-sky-900">
                     They are shown above and re-derived when you submit, so they
                     cannot be counted twice. Only the counted closing cash and

@@ -10,7 +10,8 @@ import { useRedirectHandler } from "@/hooks/useRedirectHandler";
 
 import { useEffect, useRef, useState } from "react";
 import { getLocations, createLocation, toggleLocationStatus } from "@/lib/actions/location.actions";
-import { locationSchema } from "@/lib/validations";
+import { locationDetailsSchema } from "@/lib/validations";
+import LocationCode from "@/components/LocationCode";
 
 interface Location {
   id: string; name: string; code: string; description?: string | null; address?: string | null;
@@ -30,6 +31,10 @@ export default function LocationsPage() {
   });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  // The code is generated on the server, so it can only be shown after the
+  // create round trip. Holding it here lets the page confirm exactly what was
+  // issued instead of closing the form with a generic message.
+  const [createdLocation, setCreatedLocation] = useState<{ id: string; name: string; code: string } | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [filter, setFilter] = useState("all");
@@ -59,26 +64,34 @@ export default function LocationsPage() {
   }
 
   async function handleCreate(formData: FormData) {
-    setSubmitting(true); setError(""); setSuccess(""); setFormErrors({});
+    setSubmitting(true); setError(""); setSuccess(""); setFormErrors({}); setCreatedLocation(null);
 
+    // The code is not collected from the administrator any more, so only the
+    // business details are validated here. The server validates them again.
     const raw = {
       name: (formData.get("name") as string)?.trim(),
-      code: (formData.get("code") as string)?.trim().toUpperCase(),
       description: (formData.get("description") as string)?.trim() || undefined,
       address: (formData.get("address") as string)?.trim() || undefined,
       contactPhone: (formData.get("contactPhone") as string)?.trim() || undefined,
       status: "active",
-    };const validated = locationSchema.safeParse(raw);
-      if (!validated.success) {
-        const errors: Record<string, string> = {};
-        (validated.error.issues as Array<{ path: Array<string | number>; message: string }>).forEach((e) => { if (e.path[0]) errors[e.path[0] as string] = e.message; });
+    };
+    const validated = locationDetailsSchema.safeParse(raw);
+    if (!validated.success) {
+      const errors: Record<string, string> = {};
+      (validated.error.issues as Array<{ path: Array<string | number>; message: string }>).forEach((e) => { if (e.path[0]) errors[e.path[0] as string] = e.message; });
       setFormErrors(errors); setSubmitting(false); return;
     }
 
     try {
       const result = await createLocation(formData);
-      if (result.success) { setSuccess("Location created successfully"); setShowForm(false); await createDraft.clearDraft(); loadLocations(); }
-      else setError(result.error || "Failed to create location");
+      if (result.success) {
+        const created = result.data as { id: string; name: string; code: string };
+        setCreatedLocation({ id: created.id, name: created.name, code: created.code });
+        setSuccess("Location created");
+        setShowForm(false);
+        await createDraft.clearDraft();
+        await loadLocations();
+      } else setError(result.error || "Failed to create location");
     } catch (err) { if (handleRedirect(err, setError, "An unexpected error occurred")) return; }
     finally { setSubmitting(false); }
   }
@@ -122,7 +135,44 @@ export default function LocationsPage() {
       </div>
 
       {error && <Notice type="error" className="mb-4" message={error}><span>{error}</span><button type="button" onClick={() => void loadLocations()} className="ml-3 font-semibold underline underline-offset-2">Try again</button><button onClick={() => setError("")} className="ml-2 text-red-500 hover:text-red-700" aria-label="Dismiss error"><X size={14} aria-hidden /></button></Notice>}
-      {success && <Notice type="success" className="mb-4" message={success}>{success}<button onClick={() => setSuccess("")} className="ml-2 text-green-500 hover:text-green-700" aria-label="Dismiss confirmation"><X size={14} aria-hidden /></button></Notice>}
+      {success && !createdLocation && <Notice type="success" className="mb-4" message={success}>{success}<button onClick={() => setSuccess("")} className="ml-2 text-green-500 hover:text-green-700" aria-label="Dismiss confirmation"><X size={14} aria-hidden /></button></Notice>}
+
+      {createdLocation && (
+        <section
+          aria-labelledby="location-created-heading"
+          className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="location-created-heading" className="text-base font-bold text-emerald-950">
+                Location created
+              </h2>
+              <p className="mt-0.5 text-sm text-emerald-900">
+                <span className="font-semibold">{createdLocation.name}</span> was given this
+                location code. It is generated once and never changes, so write it down or copy
+                it now.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setCreatedLocation(null); setSuccess(""); }}
+              className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
+              aria-label="Dismiss the new location code"
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <LocationCode code={createdLocation.code} size="lg" />
+            <a
+              href={`/admin/locations/${createdLocation.id}`}
+              className="text-sm font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+            >
+              Open location
+            </a>
+          </div>
+        </section>
+      )}
 
       {showForm && (
         <div className="card mb-6">
@@ -135,10 +185,10 @@ export default function LocationsPage() {
                 {formErrors.name && <p className="error-text">{formErrors.name}</p>}
               </div>
               <div className="form-group">
-                <label className="form-label">Location Code *</label>
-                <input type="text" name="code" autoComplete="off" placeholder="e.g. ACC-001" required />
-                {formErrors.code && <p className="error-text">{formErrors.code}</p>}
-                <p className="form-hint">Unique code. Letters, numbers, hyphens only.</p>
+                <span className="form-label">Location code</span>
+                <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  Created automatically when you save. You do not need to choose one.
+                </p>
               </div>
               <div className="form-group">
                 <label className="form-label">Address</label>
@@ -196,7 +246,7 @@ export default function LocationsPage() {
                       <div className="font-medium">{loc.name}</div>
                       {loc.address && <div className="text-xs text-slate-500">{loc.address}</div>}
                     </td>
-                    <td className="font-mono text-sm">{loc.code}</td>
+                    <td><LocationCode code={loc.code} size="sm" /></td>
                     <td>{loc._count.users}</td>
                     <td>{loc._count.dailyAccounts}</td>
                     <td><span className={`badge ${loc.status === "active" ? "badge-green" : "badge-red"}`}>{loc.status === "active" ? "Active" : "Inactive"}</span></td>

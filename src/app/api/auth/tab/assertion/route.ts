@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createTabAssertion, TAB_ASSERTION_SECONDS } from "@/lib/security/tab-assertion";
 import { verifyTabProof } from "@/lib/security/tab-proof";
-import { resolveSubscriptionAccess } from "@/lib/billing/access";
+import { resolveActorSubscriptionAccess } from "@/lib/billing/access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,7 +39,12 @@ export async function POST(): Promise<Response> {
   let subscription: { ok: boolean; reason?: string } | undefined;
   let ttl = TAB_ASSERTION_SECONDS;
   if (isTenantSession) {
-    const access = await resolveSubscriptionAccess(payload.tenantId as string);
+    // Account-aware: the route-gating assertion must agree with the guards, or
+    // an authorised account would be gated by a claim its own guards allow.
+    const access = await resolveActorSubscriptionAccess(
+      payload.tenantId as string,
+      payload.userId
+    );
     subscription = { ok: access.operable, reason: access.reason };
     if (!access.operable) ttl = BLOCKED_ASSERTION_SECONDS;
   }
