@@ -308,6 +308,8 @@ export async function resolveActorSubscriptionAccess(
     operable: true,
     billingRequired: false,
     headline: "Authorised test account",
-    detail: `This account is authorised for testing until ${entitlement.effectiveTo.toISOString().slice(0, 10)}. Package-gated features are available without a package; records, roles and financial controls are unchanged.`,
+    detail: entitlement.effectiveTo
+      ? `This account is authorised for testing until ${entitlement.effectiveTo.toISOString().slice(0, 10)}. Package-gated features are available without a package; records, roles and financial controls are unchanged.`
+      : "This account is permanently authorised for owner acceptance testing, until a platform administrator revokes it. Package-gated features are available without a package; records, roles and financial controls are unchanged.",
   });
 }

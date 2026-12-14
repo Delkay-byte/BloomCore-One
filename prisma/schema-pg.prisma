@@ -5081,18 +5081,26 @@ model AccountEntitlement {
   id       String @id @default(cuid())
   tenantId String
   userId   String
-  /// subscription_exempt — the only scope implemented today.
+  /// subscription_exempt (time-bound) | owner_acceptance (permanent until revoked)
   scope    String @default("subscription_exempt")
   /// active | revoked
   status   String @default("active")
   reason   String
   /// Who authorised it. Deployment/operator identity, never a client value.
   grantedByEmail String
+  /// Exact platform superadmin identity for owner_acceptance grants.
+  grantedByPlatformAdminId String?
   effectiveFrom  DateTime @default(now())
-  effectiveTo    DateTime
+  /// Null only for the dedicated owner_acceptance scope. Ordinary grants keep
+  /// the 1-365 day term enforced by the application and a database check.
+  effectiveTo    DateTime?
   revokedAt      DateTime?
   revokedByEmail String?
+  revokedByPlatformAdminId String?
   revokeReason   String?
+  /// Set only while an owner_acceptance grant is active. The unique index makes
+  /// a second active permanent grant for the same account impossible.
+  activeKey      String?  @unique
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
