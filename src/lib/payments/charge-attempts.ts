@@ -289,7 +289,7 @@ export function attemptMessage(attempt: ChargeAttempt): string {
       if (attempt.requiredAction === "otp") {
         return (
           attempt.reason ||
-          "Paystack sent a verification code to your phone. Enter it here to finish the payment."
+          "Paystack sent a verification code to your phone. Complete it there to finish the payment."
         );
       }
       if (attempt.requiredAction === "checkout") {
