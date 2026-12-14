@@ -27,7 +27,15 @@ import {
 } from "@/lib/billing/feedback";
 import Modal, { ConfirmDialog } from "@/components/ui/Modal";
 import PaymentMethodSelector from "@/components/billing/PaymentMethodSelector";
+import MobileMoneyForm from "@/components/billing/MobileMoneyForm";
+import MobileMoneyWaiting from "@/components/billing/MobileMoneyWaiting";
 import type { HostedCheckoutChannel } from "@/lib/payments/checkout-url";
+import {
+  maskMomoNumber,
+  isGhanaMomoNetwork,
+  momoNetworkLabel,
+  type GhanaMomoNetwork,
+} from "@/lib/payments/ghana-momo";
 import type { SubscriptionAccessReason } from "@/lib/billing/access";
 import {
   navigateCheckoutTab,
@@ -136,7 +144,16 @@ export default function BillingClient({
   };
 
   const [busy, setBusy] = useState<BusyAction>(null);
-  const [reference, setReference] = useState<string | null>(null);
+  const [reference, setReference] = useState<string | null>(() => {
+    const action = overview.payableAction;
+    return action &&
+      action.network &&
+      (action.requiredAction === "phone_prompt" ||
+        action.requiredAction === "offline" ||
+        action.requiredAction === "otp")
+      ? action.reference
+      : null;
+  });
   const [selectionAmount, setSelectionAmount] = useState<number | null>(overview.amountDueNow);
   // The pending intent the owner is paying for. It changes only after the server
   // confirms a selection or replacement — browsing the cards never changes it.
@@ -153,6 +170,41 @@ export default function BillingClient({
   const [checkoutChannel, setCheckoutChannel] = useState<HostedCheckoutChannel>(
     overview.payableAction?.channel ?? "mobile_money"
   );
+  // Mobile Money is the default method: the customer picks a network, enters a
+  // wallet number and approves on the phone. Only the masked number is ever
+  // kept in the browser; nothing about the wallet is stored by MaaCash.
+  const [momo, setMomo] = useState<{
+    reference: string;
+    network: GhanaMomoNetwork;
+    maskedPhone: string | null;
+    amount: number;
+    displayText: string | null;
+  } | null>(() => {
+    const action = overview.payableAction;
+    if (
+      !action ||
+      !isGhanaMomoNetwork(action.network) ||
+      (action.requiredAction !== "phone_prompt" &&
+        action.requiredAction !== "offline" &&
+        action.requiredAction !== "otp")
+    ) {
+      return null;
+    }
+    return {
+      reference: action.reference,
+      network: action.network,
+      maskedPhone: null,
+      amount: overview.amountDueNow ?? overview.nextAmount ?? 0,
+      displayText: action.displayText,
+    };
+  });
+  const [momoPhone, setMomoPhone] = useState("");
+  const [momoError, setMomoError] = useState<string | null>(null);
+  const [momoStatus, setMomoStatus] = useState<{
+    tone: "pending" | "failed";
+    message: string;
+  } | null>(null);
+  const [momoChecking, setMomoChecking] = useState(false);
 
   const [term, setTerm] = useState<"monthly" | "annual">(
     overview.billingTerm === "annual" ? "annual" : "monthly"
@@ -165,8 +217,14 @@ export default function BillingClient({
   // The verification form is deliberately not tied to the payment panel's
   // scroll position: it is a fixed dialog that can open on load, after a
   // `send_otp` charge, or when a status check reveals the provider is waiting.
+  // A pending mobile-money attempt is completed on the customer's phone, never
+  // with a code typed into MaaCash, so it restores as the waiting screen above.
+  // The code form below remains only for earlier direct-charge attempts that
+  // have no chosen network recorded.
   const initialOtp =
-    overview.payableAction?.requiredAction === "otp" ? overview.payableAction : null;
+    overview.payableAction?.requiredAction === "otp" && !overview.payableAction?.network
+      ? overview.payableAction
+      : null;
   const [otpOpen, setOtpOpen] = useState(Boolean(initialOtp));
   const [otpReference, setOtpReference] = useState<string | null>(initialOtp?.reference ?? null);
   const [otpValue, setOtpValue] = useState("");
@@ -207,6 +265,13 @@ export default function BillingClient({
   const warn = (message: string) => toast.push("warning", message);
   const info = (message: string) => toast.push("info", message);
   const succeed = (message: string) => toast.push("success", message);
+
+  function clearMomoWaiting() {
+    setMomo(null);
+    setMomoStatus(null);
+    setMomoError(null);
+    setMomoChecking(false);
+  }
 
   function annualSaving(plan: Plan) {
     const monthly = monthlyPlans.find((row) => row.name.replace(" Annual", "") === plan.name.replace(" Annual", ""));
@@ -280,6 +345,7 @@ export default function BillingClient({
       if (selected.subscriptionId) setPendingSubscriptionId(selected.subscriptionId);
       if (selected.amount != null) setSelectionAmount(selected.amount);
       setSelectionIntent({ planName: selectedPlan.name, amount: selected.amount ?? null });
+      clearMomoWaiting();
       setReference(null);
       setShowPay(true);
       succeed(
@@ -313,6 +379,7 @@ export default function BillingClient({
       setPendingSubscriptionId(result.subscriptionId ?? null);
       if (result.amount != null) setSelectionAmount(result.amount);
       setSelectionIntent({ planName: replaceRequest.planName, amount: result.amount ?? null });
+      clearMomoWaiting();
       setReference(null);
       setShowPay(true);
       succeed(
@@ -334,6 +401,7 @@ export default function BillingClient({
     // Nothing about the payable intent changed, so the displayed plan, the
     // selected card and the amount snap back to the intent that is pending.
     setSelectionIntent(null);
+    setMomoError(null);
     setSelectionAmount(overview.amountDueNow ?? overview.nextAmount);
     setSelectedCode(overview.plan?.code ?? null);
     info(
@@ -363,19 +431,46 @@ export default function BillingClient({
         if (cancelled) return;
         if (result?.status === "success") {
           succeed(result.message);
+          clearMomoWaiting();
           setReference(null);
           router.refresh();
           return;
         }
         if (result?.status === "failed") {
           setOtpOpen(false);
-          fail(result.message || "That payment was not completed. No money was taken.");
+          if (momo?.reference === reference) {
+            // Keep the waiting screen with a retry: the failure is confirmed.
+            setMomoStatus({
+              tone: "failed",
+              message:
+                result.message ||
+                "That payment was not completed. No money was taken. You can send a new request below.",
+            });
+          } else {
+            fail(result.message || "That payment was not completed. No money was taken.");
+          }
           setReference(null);
           return;
         }
         if (result?.requiredAction === "otp") {
-          // The provider is waiting for a code even if the form was closed.
-          openOtp(reference, result.displayText ?? result.message ?? null);
+          if (momo?.reference === reference) {
+            // Mobile money: any phone-side step stays on the customer's phone.
+            setMomo((current) =>
+              current && current.reference === reference
+                ? { ...current, displayText: result.displayText ?? current.displayText }
+                : current
+            );
+            setMomoStatus({
+              tone: "pending",
+              message:
+                "Paystack is waiting for a step on your phone. Complete it on your phone — MaaCash never asks for a PIN or code here — then check again.",
+            });
+          } else {
+            // The provider is waiting for a code even if the form was closed.
+            openOtp(reference, result.displayText ?? result.message ?? null);
+          }
+        } else if (momo?.reference === reference && result?.status === "pending" && result.message) {
+          setMomoStatus({ tone: "pending", message: result.message });
         }
         attempt += 1;
         schedule();
@@ -404,6 +499,7 @@ export default function BillingClient({
         if (!result) return;
         if (result.status === "success") {
           setReference(null);
+          clearMomoWaiting();
           setOtpOpen(false);
           setOtpValue("");
           setCheckoutUrl(null);
@@ -413,6 +509,13 @@ export default function BillingClient({
         }
         if (result.status === "failed") {
           setCheckoutUrl(null);
+          if (momo?.reference === target) {
+            setMomoStatus({
+              tone: "failed",
+              message: "That payment was not completed. No money was taken. You can send a new request below.",
+            });
+            setReference(null);
+          }
         }
       })();
     }
@@ -453,6 +556,174 @@ export default function BillingClient({
     // kept for a retry, written to storage or put in a toast.
     setOtpValue("");
     setOtpError(null);
+  }
+
+  async function payWithMobileMoney(input: { phone: string; network: GhanaMomoNetwork }) {
+    if (payLock.current || busy || momo) return;
+    if (!pendingSubscriptionId) {
+      fail("Choose a package, then continue to payment.");
+      return;
+    }
+    // The full number travels only in this request body. The route handler
+    // never logs bodies, and only the masked form is kept in page state.
+    const maskedPhone = maskMomoNumber(input.phone) || null;
+    const amountForMomo =
+      selectionIntent?.amount ?? selectionAmount ?? overview.amountDueNow ?? overview.nextAmount ?? 0;
+    payLock.current = true;
+    setBusy("pay");
+    setMomoError(null);
+    setMomoStatus(null);
+    try {
+      const response = await fetch("/api/billing/pay", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subscriptionId: pendingSubscriptionId,
+          method: "mobile_money",
+          phone: input.phone,
+          provider: input.network,
+        }),
+      });
+      const result = (await response.json().catch(() => null)) as
+        | {
+            ok: boolean;
+            error?: string;
+            state?: string;
+            reference?: string;
+            status?: string;
+            displayText?: string | null;
+            message?: string | null;
+            requiredAction?: "otp" | "phone_prompt" | "offline" | "checkout" | null;
+          }
+        | null;
+
+      if (!result) {
+        setMomoError(
+          "The payment request could not be sent. No money was taken. Your number and package selection are kept. Check the payment status before trying again."
+        );
+        return;
+      }
+
+      if (!result.ok) {
+        const feedback = describePaymentFailure(result);
+        const knownReference = result.reference ?? overview.payableReference;
+        if (result.state === "unresolved" && knownReference) {
+          // The request may have reached Paystack. Wait and reconcile; never
+          // send a second prompt for the same reference.
+          setMomoPhone(input.phone);
+          setMomo({
+            reference: knownReference,
+            network: input.network,
+            maskedPhone,
+            amount: amountForMomo,
+            displayText: result.displayText ?? null,
+          });
+          setMomoStatus({ tone: "pending", message: feedback.message });
+          setReference(knownReference);
+          return;
+        }
+        if (result.state === "rejected") {
+          setReference(null);
+          router.refresh();
+        }
+        setMomoError(feedback.message);
+        return;
+      }
+
+      const ref = result.reference ?? overview.payableReference;
+      if (!ref) {
+        setMomoError(
+          "Paystack did not return a payment reference. No money was taken. Check the payment status before trying again."
+        );
+        return;
+      }
+
+      // Initiated is not paid. Only the masked number is kept; activation
+      // still requires the verified webhook or a server-side verification.
+      setMomoPhone(input.phone);
+      setMomo({
+        reference: ref,
+        network: input.network,
+        maskedPhone,
+        amount: amountForMomo,
+        displayText: result.displayText ?? null,
+      });
+      setMomoStatus({
+        tone: "pending",
+        message:
+          result.requiredAction === "otp"
+            ? "Paystack sent a verification code to your phone. Enter it on your phone — MaaCash never asks for it here — then check the payment status."
+            : "Approve the payment prompt on your phone, then check the payment status. Do not approve a second payment while this request is open.",
+      });
+      setReference(ref);
+      info("Payment request sent to your phone. Approve it there, then check the payment status.");
+    } catch {
+      setMomoError(
+        "MaaCash could not reach the payment service. No money was taken. If you are unsure, use Check payment status before trying again."
+      );
+    } finally {
+      setBusy(null);
+      payLock.current = false;
+    }
+  }
+
+  async function checkMomoStatus() {
+    if (!momo || momoChecking || busy) return;
+    setMomoChecking(true);
+    try {
+      const result = await checkBillingPaymentAction(momo.reference);
+      if (result.status === "success") {
+        succeed(result.message || "Payment verified. Your subscription is active.");
+        clearMomoWaiting();
+        setReference(null);
+        setOtpOpen(false);
+        setCheckoutUrl(null);
+        router.refresh();
+        return;
+      }
+      if (result.status === "failed") {
+        setMomoStatus({
+          tone: "failed",
+          message:
+            result.message ||
+            "That payment was not completed. No money was taken. You can send a new request below.",
+        });
+        setReference(null);
+        router.refresh();
+        return;
+      }
+      setMomoStatus({
+        tone: "pending",
+        message:
+          result.requiredAction === "otp"
+            ? "Paystack is still waiting for a step on your phone. Complete it on your phone — never here — then check again. Nothing new was charged by this check."
+            : result.message ||
+              "Paystack has not confirmed this payment yet. Do not approve a second payment; check again shortly.",
+      });
+      if (result.displayText) {
+        setMomo((current) =>
+          current && current.reference === momo.reference
+            ? { ...current, displayText: result.displayText ?? null }
+            : current
+        );
+      }
+    } catch {
+      setMomoStatus({
+        tone: "pending",
+        message: "We could not check the payment status yet. This check never starts a new charge.",
+      });
+    } finally {
+      setMomoChecking(false);
+    }
+  }
+
+  function retryMomo() {
+    // Only reachable from the waiting screen after a server-confirmed failure.
+    if (busy || momoChecking) return;
+    setMomo(null);
+    setMomoStatus(null);
+    setMomoError(null);
+    setReference(null);
   }
 
   async function payWithPaystack() {
@@ -583,6 +854,7 @@ export default function BillingClient({
       toast.push(feedback.tone, feedback.message);
       if (result.status === "success") {
         setReference(null);
+        clearMomoWaiting();
         setOtpOpen(false);
         setOtpValue("");
         setCheckoutUrl(null);
@@ -590,9 +862,25 @@ export default function BillingClient({
         return;
       }
       if (result.requiredAction === "otp") {
-        openOtp(ref, result.displayText ?? result.message ?? null);
+        if (momo?.reference === ref) {
+          setMomoStatus({
+            tone: "pending",
+            message:
+              "Paystack is waiting for a step on your phone. Complete it on your phone — MaaCash never asks for a PIN or code here — then check again.",
+          });
+        } else {
+          openOtp(ref, result.displayText ?? result.message ?? null);
+        }
       }
       if (result.status === "failed") {
+        if (momo?.reference === ref) {
+          setMomoStatus({
+            tone: "failed",
+            message:
+              result.message ||
+              "That payment was not completed. No money was taken. You can send a new request below.",
+          });
+        }
         setReference(null);
         setCheckoutUrl(null);
         router.refresh();
@@ -895,6 +1183,7 @@ export default function BillingClient({
                 onClick={() => {
                   setTerm(value);
                   setSelectedCode(null);
+                  setMomoError(null);
                 }}
                 aria-pressed={term === value}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium ${
@@ -917,7 +1206,10 @@ export default function BillingClient({
               <button
                 key={plan.code}
                 type="button"
-                onClick={() => setSelectedCode(plan.code)}
+                onClick={() => {
+                  setSelectedCode(plan.code);
+                  setMomoError(null);
+                }}
                 aria-pressed={selected}
                 className={`relative flex min-w-0 flex-col rounded-xl border p-4 text-left transition-colors ${
                   selected
@@ -1129,13 +1421,44 @@ export default function BillingClient({
                   channels={overview.checkoutChannels}
                   value={checkoutChannel}
                   onChange={setCheckoutChannel}
-                  disabled={busy !== null || Boolean(checkoutUrl)}
+                  disabled={busy !== null || Boolean(checkoutUrl) || Boolean(momo)}
                   lockedReason={
-                    checkoutUrl
-                      ? "A Paystack checkout is already open for this payment. Continue it with the method already chosen; changing the method would create a second payment."
-                      : null
+                    momo
+                      ? "A mobile money request is already open for this payment. Changing the method now could create a second payment."
+                      : checkoutUrl
+                        ? "A Paystack checkout is already open for this payment. Continue it with the method already chosen; changing the method would create a second payment."
+                        : null
                   }
                 />
+                {momo ? (
+                  <MobileMoneyWaiting
+                    planName={payingForName ?? "your package"}
+                    amountLabel={money(momo.amount)}
+                    networkLabel={momoNetworkLabel(momo.network)}
+                    maskedPhone={momo.maskedPhone}
+                    reference={momo.reference}
+                    statusMessage={
+                      momoStatus?.message ??
+                      "Approve the payment prompt on your phone, then check the payment status. Do not approve a second payment while this request is open."
+                    }
+                    displayText={momo.displayText}
+                    checking={momoChecking}
+                    retryAllowed={momoStatus?.tone === "failed"}
+                    onCheck={() => void checkMomoStatus()}
+                    onRetry={retryMomo}
+                  />
+                ) : checkoutChannel === "mobile_money" && overview.checkoutChannels.includes("mobile_money") ? (
+                  <MobileMoneyForm
+                    planName={payingForName ?? "your package"}
+                    amountLabel={money(amountDue)}
+                    pending={busy === "pay"}
+                    disabled={busy !== null}
+                    error={momoError}
+                    initialPhone={momoPhone}
+                    onConfirm={(input) => void payWithMobileMoney(input)}
+                  />
+                ) : (
+                  <>
                 <button
                   type="button"
                   className="btn btn-primary mt-3 w-full sm:w-auto"
@@ -1155,6 +1478,8 @@ export default function BillingClient({
                   The checkout opens in a new tab, so this page stays open. Choose your method on
                   Paystack; any verification code or PIN is entered there, never inside MaaCash.
                 </p>
+                  </>
+                )}
               </div>
 
               {checkoutUrl && (

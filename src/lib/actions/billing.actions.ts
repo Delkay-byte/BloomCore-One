@@ -130,6 +130,11 @@ export interface BillingOverview {
     checkoutUrl: string | null;
     /** Method bound when the open checkout was initialised, when known. */
     channel: HostedCheckoutChannel | null;
+    /**
+     * Mobile money network the customer chose (`mtn`, `vod`, `atl`), or null for
+     * a hosted checkout. The wallet number is never stored or returned.
+     */
+    network: string | null;
   } | null;
   /** Methods this account and currency may request from Paystack. */
   checkoutChannels: HostedCheckoutChannel[];
@@ -278,6 +283,7 @@ export async function getBillingOverview(): Promise<BillingOverview> {
           channel: isHostedCheckoutChannel(payableAttempt.checkoutChannel)
             ? payableAttempt.checkoutChannel
             : null,
+          network: payableAttempt.network ?? null,
         }
       : null;
 

@@ -874,7 +874,7 @@ async function initiateMobileMoneyCharge(input: {
         charge.displayText ||
         charge.message ||
         (charge.status === "send_otp"
-          ? "Paystack sent a verification code to your phone. Enter it here to finish the payment."
+          ? "Paystack sent a verification code to your phone. Complete it there to finish the payment."
           : "Approve the payment prompt on your phone, then check the payment status."),
     });
     return {
@@ -1148,7 +1148,7 @@ function pendingCheckout(
     message:
       attempt.reason ||
       (requiredAction === "otp"
-        ? "Paystack sent a verification code to your phone. Enter it here to finish the payment."
+        ? "Paystack sent a verification code to your phone. Complete it there to finish the payment."
         : "A mobile money prompt is waiting on your phone. Approve it, then check the payment status."),
   };
 }
@@ -1686,7 +1686,7 @@ export async function submitZeliChargeOtp(
     const reason =
       displayText ||
       providerMessage ||
-      "Paystack sent a verification code to your phone. Enter it here to finish the payment.";
+      "Paystack sent a verification code to your phone. Complete it there to finish the payment.";
     await settleOpenAttempt(attempt.id, {
       state: "pending",
       requiredAction: "otp",
