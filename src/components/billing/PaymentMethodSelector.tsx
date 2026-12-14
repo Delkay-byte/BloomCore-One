@@ -1,28 +1,32 @@
 "use client";
 
-import { Building2, CreditCard, Smartphone } from "lucide-react";
+import { CreditCard, Smartphone } from "lucide-react";
 import {
   HOSTED_CHECKOUT_CHANNEL_LABELS,
+  PRIMARY_HOSTED_CHECKOUT_CHANNELS,
   type HostedCheckoutChannel,
 } from "@/lib/payments/checkout-url";
 
-const ICONS: Record<HostedCheckoutChannel, typeof Smartphone> = {
+const ICONS: Record<(typeof PRIMARY_HOSTED_CHECKOUT_CHANNELS)[number], typeof Smartphone> = {
   mobile_money: Smartphone,
   card: CreditCard,
-  bank_transfer: Building2,
 };
 
-const DESCRIPTIONS: Record<HostedCheckoutChannel, string> = {
-  mobile_money: "Approve the payment on your phone.",
-  card: "Pay with a debit or credit card.",
-  bank_transfer: "Pay by bank transfer where your account supports it.",
+const DESCRIPTIONS: Record<(typeof PRIMARY_HOSTED_CHECKOUT_CHANNELS)[number], string> = {
+  mobile_money: "Pay using your mobile wallet.",
+  card: "Pay securely with your bank card.",
 };
 
 /**
- * Payment-method choice before Paystack opens. Mobile Money is the default.
+ * Top-level payment-method choice before Paystack opens.
+ *
+ * Only Mobile Money and Card are offered. The mobile money network (MTN,
+ * Telecel or AT Money) is chosen inside the Mobile Money form, never here, so
+ * the two payment methods never look like five competing choices.
  *
  * The selection only changes which single channel MaaCash sends. It never
- * collects a PIN, OTP or wallet number and never creates a payment by itself.
+ * collects a PIN, OTP, wallet number or card detail and never creates a payment
+ * by itself.
  */
 export default function PaymentMethodSelector({
   channels,
@@ -37,15 +41,18 @@ export default function PaymentMethodSelector({
   disabled?: boolean;
   lockedReason?: string | null;
 }) {
+  const offered = PRIMARY_HOSTED_CHECKOUT_CHANNELS.filter((channel) =>
+    channels.includes(channel)
+  );
+
   return (
     <fieldset className="mt-3" disabled={disabled}>
-      <legend className="text-sm font-medium text-slate-900">Payment method</legend>
+      <legend className="text-sm font-medium text-slate-900">Choose how to pay</legend>
       <p className="mt-0.5 text-xs text-slate-600">
-        Choose how you want to pay. The final authorisation happens on Paystack&apos;s
-        secure checkout.
+        Pay with your mobile wallet or a bank card. Paystack handles the secure authorisation.
       </p>
-      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        {channels.map((channel) => {
+      <div className="mt-2 grid gap-2 lg:grid-cols-2">
+        {offered.map((channel) => {
           const Icon = ICONS[channel];
           const checked = value === channel;
           return (

@@ -29,7 +29,10 @@ import Modal, { ConfirmDialog } from "@/components/ui/Modal";
 import PaymentMethodSelector from "@/components/billing/PaymentMethodSelector";
 import MobileMoneyForm from "@/components/billing/MobileMoneyForm";
 import MobileMoneyWaiting from "@/components/billing/MobileMoneyWaiting";
-import type { HostedCheckoutChannel } from "@/lib/payments/checkout-url";
+import {
+  isPrimaryHostedCheckoutChannel,
+  type HostedCheckoutChannel,
+} from "@/lib/payments/checkout-url";
 import {
   maskMomoNumber,
   isGhanaMomoNetwork,
@@ -167,9 +170,12 @@ export default function BillingClient({
       ? overview.payableAction.checkoutUrl
       : null
   );
-  const [checkoutChannel, setCheckoutChannel] = useState<HostedCheckoutChannel>(
-    overview.payableAction?.channel ?? "mobile_money"
-  );
+  const [checkoutChannel, setCheckoutChannel] = useState<HostedCheckoutChannel>(() => {
+    // Only Mobile Money and Card are offered. An older bank-transfer intent must
+    // not leave the selector with nothing selected.
+    const stored = overview.payableAction?.channel;
+    return isPrimaryHostedCheckoutChannel(stored) ? stored : "mobile_money";
+  });
   // Mobile Money is the default method: the customer picks a network, enters a
   // wallet number and approves on the phone. Only the masked number is ever
   // kept in the browser; nothing about the wallet is stored by MaaCash.
@@ -199,6 +205,9 @@ export default function BillingClient({
     };
   });
   const [momoPhone, setMomoPhone] = useState("");
+  // Kept in the parent so choosing Card and coming back never loses the wallet
+  // details the customer already typed.
+  const [momoDraftNetwork, setMomoDraftNetwork] = useState<GhanaMomoNetwork | "">("");
   const [momoError, setMomoError] = useState<string | null>(null);
   const [momoStatus, setMomoStatus] = useState<{
     tone: "pending" | "failed";
@@ -1455,6 +1464,11 @@ export default function BillingClient({
                     disabled={busy !== null}
                     error={momoError}
                     initialPhone={momoPhone}
+                    initialNetwork={momoDraftNetwork || undefined}
+                    onDraftChange={({ phone, network }) => {
+                      setMomoPhone(phone);
+                      setMomoDraftNetwork(network);
+                    }}
                     onConfirm={(input) => void payWithMobileMoney(input)}
                   />
                 ) : (
@@ -1475,8 +1489,9 @@ export default function BillingClient({
                 </button>
                 <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-600">
                   <ShieldCheck size={13} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden />
-                  The checkout opens in a new tab, so this page stays open. Choose your method on
-                  Paystack; any verification code or PIN is entered there, never inside MaaCash.
+                  The checkout opens in a new tab, so this page stays open. Enter your card details
+                  on Paystack&apos;s secure page; any verification code is entered there, never
+                  inside MaaCash.
                 </p>
                   </>
                 )}
