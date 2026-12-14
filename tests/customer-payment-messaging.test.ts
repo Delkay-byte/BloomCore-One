@@ -37,6 +37,20 @@ describe("customer payment messaging", () => {
     }
   });
 
+  it("never offers the legacy code form for a Mobile Money payment", () => {
+    const billing = source(CUSTOMER_PAYMENT_FILES[0]).replace(/\s+/g, " ");
+    // The manual legacy button is gated on no network and no active MoMo
+    // waiting screen, exactly like the automatic OTP open.
+    expect(billing).toContain(
+      'overview.payableAction?.requiredAction === "otp" && !overview.payableAction?.network && !momo'
+    );
+    expect(billing).toContain("Finish an earlier direct-charge payment");
+    // The automatic open is gated the same way.
+    expect(billing).toContain(
+      'overview.payableAction?.requiredAction === "otp" && !overview.payableAction?.network'
+    );
+  });
+
   it("keeps useful status and failure feedback", () => {
     const billing = source(CUSTOMER_PAYMENT_FILES[0]);
     expect(billing).toContain("Check payment status");

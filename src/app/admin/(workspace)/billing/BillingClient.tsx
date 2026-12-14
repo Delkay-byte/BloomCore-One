@@ -1509,21 +1509,23 @@ export default function BillingClient({
                 >
                   Check payment status
                 </button>
-                {overview.payableAction?.requiredAction === "otp" && (
-                  <button
-                    type="button"
-                    className="text-xs font-medium text-brand-700 underline disabled:opacity-60"
-                    onClick={() =>
-                      openOtp(
-                        overview.payableAction?.reference ?? "",
-                        overview.payableAction?.displayText ?? null
-                      )
-                    }
-                    disabled={busy !== null}
-                  >
-                    Finish an earlier direct-charge payment
-                  </button>
-                )}
+                {overview.payableAction?.requiredAction === "otp" &&
+                  !overview.payableAction?.network &&
+                  !momo && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-brand-700 underline disabled:opacity-60"
+                      onClick={() =>
+                        openOtp(
+                          overview.payableAction?.reference ?? "",
+                          overview.payableAction?.displayText ?? null
+                        )
+                      }
+                      disabled={busy !== null}
+                    >
+                      Finish an earlier direct-charge payment
+                    </button>
+                  )}
                 {pendingSubscriptionId && (
                   <button
                     type="button"

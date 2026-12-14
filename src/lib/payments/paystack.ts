@@ -664,8 +664,11 @@ export async function chargeMobileMoney(input: {
   return {
     reference: String(body.data.reference ?? input.reference),
     status: String(body.data.status ?? "pending").toLowerCase(),
-    displayText: body.data.display_text ?? null,
-    message: body.data.message ?? body.message ?? null,
+    // Provider wording is shown to the customer and persisted on the attempt,
+    // so it passes the same sanitiser as every other provider message:
+    // instructions survive, addresses, numbers and key-like text do not.
+    displayText: sanitizeProviderMessage(body.data.display_text ?? null),
+    message: sanitizeProviderMessage(body.data.message ?? body.message ?? null),
   };
 }
 
@@ -700,8 +703,8 @@ export async function submitChargeOtp(input: {
   return {
     reference: String(body.data.reference ?? input.reference),
     status: String(body.data.status ?? "pending").toLowerCase(),
-    displayText: body.data.display_text ?? null,
-    message: body.data.message ?? body.message ?? null,
+    displayText: sanitizeProviderMessage(body.data.display_text ?? null),
+    message: sanitizeProviderMessage(body.data.message ?? body.message ?? null),
   };
 }
 
