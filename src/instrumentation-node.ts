@@ -85,6 +85,7 @@ function runBootPreflight(): void {
 }
 let timer: NodeJS.Timeout | null = null;
 let reminderTimer: NodeJS.Timeout | null = null;
+let trialReminderTimer: NodeJS.Timeout | null = null;
 let lastRetentionAt = 0;
 let lastBillingAt = 0;
 
@@ -95,6 +96,12 @@ function sweepInterval(): number {
 
 function subscriptionReminderInterval(): number {
   const configured = Number(process.env.MAACASH_SUBSCRIPTION_REMINDER_INTERVAL_MS ?? "");
+  return Number.isFinite(configured) && configured >= 60_000 ? configured : 10 * 60 * 1000;
+}
+
+/** Trial reminders are independent of the subscription-reminder switch. */
+function trialReminderInterval(): number {
+  const configured = Number(process.env.MAACASH_TRIAL_REMINDER_INTERVAL_MS ?? "");
   return Number.isFinite(configured) && configured >= 60_000 ? configured : 10 * 60 * 1000;
 }
 
@@ -217,6 +224,16 @@ export function startBackgroundSweeps(): void {
   }, sweepInterval());
   timer.unref();
 
+  // Trial reminders have their own switch and cadence. A delayed run is safe:
+  // the unique delivery identity and the lease prevent duplicate messages.
+  if (process.env.MAACASH_TRIAL_REMINDER_SCHEDULER !== "disabled") {
+    void runTrialReminders();
+    trialReminderTimer = setInterval(() => {
+      void runTrialReminders();
+    }, trialReminderInterval());
+    trialReminderTimer.unref();
+  }
+
   // Subscription reminders need their own cadence: they run more often than
   // the retention sweep so an approaching expiry is never missed, and the
   // cross-process lease plus per-period dedupe keys make overlapping
@@ -241,5 +258,19 @@ async function runSubscriptionReminders(): Promise<void> {
   } catch (error) {
     const name = error instanceof Error ? error.name : "UnknownError";
     console.error("[subscription-reminders] sweep failed", name);
+  }
+}
+
+/**
+ * Trial reminder delivery. Failures are logged by name only; the durable
+ * reminder rows retry on the next tick and the lease prevents overlap.
+ */
+async function runTrialReminders(): Promise<void> {
+  try {
+    const { runWorkspaceTrialReminderSweep } = await import("./lib/billing/trial-reminders");
+    await runWorkspaceTrialReminderSweep();
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "UnknownError";
+    console.error("[trial-reminders] sweep failed", name);
   }
 }

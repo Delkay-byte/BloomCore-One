@@ -1,6 +1,8 @@
 import { requireTenantAdmin } from "@/lib/tenant";
 import { getBillingOverview } from "@/lib/actions/billing.actions";
-import { resolveSubscriptionAccess } from "@/lib/billing/access";
+import { resolveActorSubscriptionAccess } from "@/lib/billing/access";
+import { getWorkspaceTrialOverview } from "@/lib/billing/workspace-trial";
+import WorkspaceTrialCard from "@/components/billing/WorkspaceTrialCard";
 import BillingClient from "./BillingClient";
 
 export const dynamic = "force-dynamic";
@@ -14,13 +16,17 @@ export default async function BillingPage({
   searchParams: Promise<{ payment?: string; state?: string }>;
 }) {
   const ctx = await requireTenantAdmin();
-  const [overview, access, params] = await Promise.all([
+  const [overview, access, trial, params] = await Promise.all([
     getBillingOverview(),
-    resolveSubscriptionAccess(ctx.tenantId),
+    resolveActorSubscriptionAccess(ctx.tenantId, ctx.userId),
+    getWorkspaceTrialOverview(ctx.tenantId, ctx.userId),
     searchParams,
   ]);
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mb-6">
+        <WorkspaceTrialCard overview={trial} />
+      </div>
       <BillingClient
         overview={overview}
         paymentRequired={params.payment === "required" && !access.operable}

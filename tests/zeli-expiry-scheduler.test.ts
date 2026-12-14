@@ -77,9 +77,10 @@ describe("Zeli expiry scheduler wiring", () => {
       // CI runner can take longer than waitFor's 1 s default to resolve it; the
       // assertion is unchanged, only the harness budget is raised.
       await vi.waitFor(() => expect(expire).toHaveBeenCalledTimes(1), { timeout: 10_000 });
-      // One interval for the Zeli sweep plus one for the subscription
-      // reminder sweep; a repeated register() must not add either again.
-      expect(setIntervalMock).toHaveBeenCalledTimes(2);
+      // One interval for the Zeli sweep, one for the subscription reminders and
+      // one for the trial reminders; a repeated register() must not add any of
+      // them again.
+      expect(setIntervalMock).toHaveBeenCalledTimes(3);
     }, 20_000);
 
     it("honours the explicit disabled switch", async () => {

@@ -12,6 +12,12 @@ export interface TransactionalEmail {
   html: string;
   text: string;
   tag?: string;
+  /**
+   * Optional provider idempotency key. A retried durable job can then reuse the
+   * same key instead of sending a second message when a previous attempt
+   * succeeded but its local acknowledgement was lost.
+   */
+  idempotencyKey?: string;
 }
 
 export interface EmailConfigStatus {
@@ -138,6 +144,7 @@ export async function sendTransactionalEmail(
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        ...(email.idempotencyKey ? { "Idempotency-Key": email.idempotencyKey.slice(0, 200) } : {}),
       },
       body: JSON.stringify({
         from,

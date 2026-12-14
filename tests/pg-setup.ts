@@ -106,6 +106,8 @@ export async function cleanDatabase() {
   await prisma.foundingAllocation.deleteMany();
   await prisma.manualSubscriptionPayment.deleteMany();
   await prisma.subscriptionEntitlementOverride.deleteMany();
+  await prisma.workspaceTrialReminder.deleteMany();
+  await prisma.workspaceTrial.deleteMany();
   await prisma.zeliSubscription.deleteMany();
   await prisma.zeliPlan.deleteMany();
   await prisma.zeliTenantAccess.deleteMany();

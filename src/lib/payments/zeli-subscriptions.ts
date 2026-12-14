@@ -19,6 +19,7 @@ import {
   type PaystackTransaction,
 } from "./paystack";
 import { getZeliEntitlement } from "@/lib/zeli/entitlements";
+import { convertWorkspaceTrialTx } from "@/lib/billing/workspace-trial";
 import { assertZeliAvailable } from "@/lib/zeli/availability";
 import { normalizeGhanaPhone } from "@/lib/utils";
 import { effectiveMonthlyPrice, consumeFoundingPeriod } from "@/lib/pricing/founding";
@@ -2150,6 +2151,15 @@ export async function fulfilPaidSubscription(input: {
         });
         return { kind: "processed" as const, reason: addon };
       }
+
+      // A verified base-package payment converts the workspace trial in the
+      // same transaction. Pending or failed payments never reach here, and a
+      // duplicate webhook returns before this point.
+      await convertWorkspaceTrialTx(tx, {
+        tenantId: fresh.tenantId,
+        subscriptionId: fresh.id,
+        convertedAt: verifiedPaidAt,
+      });
 
       const keepManual =
         entitlement?.status === "active" &&

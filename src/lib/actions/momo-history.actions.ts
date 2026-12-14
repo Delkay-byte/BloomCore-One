@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
-import { requireTenantAdminMomo } from "@/lib/tenant";
+import { requireTenantAdminMomo, requireTenantAdminMomoReadOnly } from "@/lib/tenant";
 import { resolveStoredDifference } from "@/lib/momo-reconciliation";
 
 export interface MoMoHistoryRecord {
@@ -75,7 +75,7 @@ export async function getMoMoHistory(params?: {
   page?: number;
   limit?: number;
 }) {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
 
   const page = params?.page || 1;
   const limit = params?.limit || 50;
@@ -330,7 +330,7 @@ function formatDecimal(val: unknown): string {
 }
 
 export async function searchLocations(query: string) {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
 
   if (!query || query.length < 2) return [];
 
@@ -353,7 +353,7 @@ export async function searchLocations(query: string) {
 }
 
 export async function searchWorkers(query: string) {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
 
   if (!query || query.length < 2) return [];
 

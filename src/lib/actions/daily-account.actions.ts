@@ -11,6 +11,7 @@ import { stepUpSessionBinding } from "@/lib/security/step-up";
 import {
   requireTenantWorker,
   requireTenantAdminMomo,
+  requireTenantAdminMomoReadOnly,
   getTenantContext,
   assertTenantEntity,
 } from "@/lib/tenant";
@@ -1529,7 +1530,7 @@ export async function getDailyAccounts(params: {
   dateFrom?: string;
   dateTo?: string;
 }) {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
 
   const page = params.page || 1;
   const limit = params.limit || 20;
@@ -1781,7 +1782,7 @@ async function getDashboardNotifications(tenantId: string) {
 }
 
 export async function getAdminDashboardStats() {
-  const ctx = await requireTenantAdminMomo();
+  const ctx = await requireTenantAdminMomoReadOnly();
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
