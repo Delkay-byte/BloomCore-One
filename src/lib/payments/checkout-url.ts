@@ -19,6 +19,24 @@ export type HostedCheckoutChannel = (typeof HOSTED_CHECKOUT_CHANNELS)[number];
 
 export const DEFAULT_HOSTED_CHECKOUT_CHANNEL: HostedCheckoutChannel = "mobile_money";
 
+/**
+ * The only methods MaaCash presents as top-level payment choices.
+ *
+ * Bank Transfer stays supported by the backend for accounts that explicitly
+ * enable it, but it is not offered as a customer-facing method: the owner asked
+ * for a simple Mobile Money-or-Card choice.
+ */
+export const PRIMARY_HOSTED_CHECKOUT_CHANNELS = ["mobile_money", "card"] as const;
+
+export type PrimaryHostedCheckoutChannel =
+  (typeof PRIMARY_HOSTED_CHECKOUT_CHANNELS)[number];
+
+export function isPrimaryHostedCheckoutChannel(
+  value: unknown
+): value is PrimaryHostedCheckoutChannel {
+  return value === "mobile_money" || value === "card";
+}
+
 export const HOSTED_CHECKOUT_CHANNEL_LABELS: Record<HostedCheckoutChannel, string> = {
   mobile_money: "Mobile Money",
   card: "Card",

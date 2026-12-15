@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { Loader2, ShieldCheck, Smartphone } from "lucide-react";
 import {
-  DEFAULT_GHANA_MOMO_NETWORK,
   GHANA_MOMO_NETWORKS,
   isGhanaMomoNetwork,
   momoLocalNumber,
@@ -11,7 +10,12 @@ import {
 } from "@/lib/payments/ghana-momo";
 
 /**
- * Mobile money form: network, wallet number and the amount already agreed.
+ * Mobile money form: wallet number, network and the amount already agreed.
+ *
+ * This form is only mounted while Mobile Money is the chosen payment method.
+ * The network is a compact selector inside this form, not a top-level payment
+ * method, and it is never inferred from the phone number: the customer states
+ * the network explicitly because Paystack's direct charge requires it.
  *
  * The amount is shown, never editable. No PIN, OTP, voucher or card detail is
  * collected here; the customer approves the charge on their own phone, and the
@@ -25,6 +29,7 @@ export default function MobileMoneyForm({
   error = null,
   initialPhone = "",
   initialNetwork,
+  onDraftChange,
   onConfirm,
 }: {
   planName: string;
@@ -34,12 +39,12 @@ export default function MobileMoneyForm({
   error?: string | null;
   initialPhone?: string;
   initialNetwork?: GhanaMomoNetwork;
+  /** Lets the parent keep the draft when the customer switches to Card and back. */
+  onDraftChange?: (draft: { phone: string; network: GhanaMomoNetwork | "" }) => void;
   onConfirm: (input: { phone: string; network: GhanaMomoNetwork }) => void;
 }) {
-  const [network, setNetwork] = useState<GhanaMomoNetwork>(
-    initialNetwork && isGhanaMomoNetwork(initialNetwork)
-      ? initialNetwork
-      : DEFAULT_GHANA_MOMO_NETWORK
+  const [network, setNetwork] = useState<GhanaMomoNetwork | "">(
+    initialNetwork && isGhanaMomoNetwork(initialNetwork) ? initialNetwork : ""
   );
   const [phone, setPhone] = useState(initialPhone);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -51,6 +56,10 @@ export default function MobileMoneyForm({
       setLocalError(
         "Enter the Ghana mobile money number that should receive the prompt, for example 055 123 4987."
       );
+      return;
+    }
+    if (!network) {
+      setLocalError("Choose the mobile money network for this number.");
       return;
     }
     setLocalError(null);
@@ -75,38 +84,6 @@ export default function MobileMoneyForm({
         </p>
       </div>
 
-      <fieldset className="mt-3" disabled={busy}>
-        <legend className="text-sm font-medium text-slate-900">Network</legend>
-        <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
-          {GHANA_MOMO_NETWORKS.map((row) => {
-            const checked = network === row.code;
-            return (
-              <label
-                key={row.code}
-                className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm transition ${
-                  checked
-                    ? "border-brand-500 bg-brand-50/60 text-brand-900"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-                } ${busy ? "cursor-not-allowed opacity-70" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="momo-network"
-                  value={row.code}
-                  checked={checked}
-                  onChange={() => setNetwork(row.code)}
-                  className="mt-0.5"
-                />
-                <span className="min-w-0">
-                  <span className="block font-medium">{row.label}</span>
-                  <span className="mt-0.5 block text-xs text-slate-600">{row.hint}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
-
       <label className="mt-3 block text-sm">
         <span className="font-medium text-slate-900">Mobile Money number</span>
         <input
@@ -116,7 +93,11 @@ export default function MobileMoneyForm({
           autoComplete="tel"
           placeholder="055 123 4987"
           value={phone}
-          onChange={(event) => setPhone(event.target.value.slice(0, 20))}
+          onChange={(event) => {
+            const next = event.target.value.slice(0, 20);
+            setPhone(next);
+            onDraftChange?.({ phone: next, network });
+          }}
           disabled={busy}
           aria-invalid={localError || error ? true : undefined}
           aria-describedby="momo-phone-hint"
@@ -125,6 +106,32 @@ export default function MobileMoneyForm({
       <p id="momo-phone-hint" className="mt-1 text-xs text-slate-600">
         Any Ghana number that can receive the prompt works. It does not have to be the number you
         sign in with. Local (055…) and international (+233…) forms are both accepted.
+      </p>
+
+      <label className="mt-3 block text-sm sm:max-w-xs">
+        <span className="font-medium text-slate-900">Network</span>
+        <select
+          className="input mt-1 w-full"
+          value={network}
+          onChange={(event) => {
+            const next = isGhanaMomoNetwork(event.target.value) ? event.target.value : "";
+            setNetwork(next);
+            onDraftChange?.({ phone, network: next });
+          }}
+          disabled={busy}
+          aria-invalid={localError || error ? true : undefined}
+          aria-describedby="momo-network-hint"
+        >
+          <option value="">Select network</option>
+          {GHANA_MOMO_NETWORKS.map((row) => (
+            <option key={row.code} value={row.code}>
+              {row.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id="momo-network-hint" className="mt-1 text-xs text-slate-600">
+        Choose the network that owns this number. MaaCash never guesses it from the number.
       </p>
 
       {(localError || error) && (
