@@ -42,6 +42,7 @@ import {
   submitDailyAccount,
 } from "@/lib/actions/daily-account.actions";
 import { ghanaBusinessDate } from "@/lib/momo-daily-reporting";
+import { startBusinessDay } from "@/lib/actions/start-of-day.actions";
 
 const JWT_SECRET = new TextEncoder().encode("test-secret-for-vitest");
 
@@ -122,11 +123,21 @@ function baseInput(overrides: Record<string, unknown> = {}) {
   return {
     type: "cash_in",
     network: "mtn",
+    customerPhone: "0244123456",
     amount: 100,
     reference: `QT-TEST-${Date.now()}-${keyCounter}`,
     idempotencyKey: key(),
     ...overrides,
   };
+}
+
+async function openDay(overrides: { openingCash?: number; openingMomoFloat?: number } = {}) {
+  const started = await startBusinessDay({
+    openingCash: overrides.openingCash ?? 0,
+    openingMomoFloat: overrides.openingMomoFloat ?? 0,
+  });
+  expect(started.success).toBe(true);
+  return started.data!.accountId;
 }
 
 beforeEach(async () => {
@@ -137,6 +148,7 @@ describe("recording a quick transaction", () => {
   it("creates today's draft day in ledger mode and stores the entry on it", async () => {
     const { tenant, location, worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const result = await recordQuickTransaction(baseInput({ amount: 250 }));
     expect(result.success).toBe(true);
@@ -176,6 +188,7 @@ describe("recording a quick transaction", () => {
   it("records cash out and airtime sale with the right financial direction", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const cashOut = await recordQuickTransaction(
       baseInput({ type: "cash_out", amount: 80, network: "telecel" })
@@ -200,6 +213,7 @@ describe("recording a quick transaction", () => {
   it("reuses the same day for the next customer instead of creating a second report", async () => {
     const { worker, location } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const first = await recordQuickTransaction(baseInput({ amount: 10 }));
     const second = await recordQuickTransaction(baseInput({ amount: 20 }));
@@ -217,6 +231,7 @@ describe("recording a quick transaction", () => {
   it("treats a retried submission with the same key as a duplicate, not a second entry", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const input = baseInput({ amount: 40 });
     const first = await recordQuickTransaction(input);
@@ -233,6 +248,7 @@ describe("recording a quick transaction", () => {
   it("rejects a reference that is already used", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const first = await recordQuickTransaction(baseInput({ reference: "QT-DUP-0001" }));
     expect(first.success).toBe(true);
@@ -245,6 +261,7 @@ describe("recording a quick transaction", () => {
   it("rejects a type that is not a customer transaction", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const result = await recordQuickTransaction(baseInput({ type: "commission" }));
     expect(result.success).toBe(false);
@@ -254,6 +271,7 @@ describe("recording a quick transaction", () => {
   it("rejects a zero or missing amount", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     const zero = await recordQuickTransaction(baseInput({ amount: 0 }));
     expect(zero.success).toBe(false);
@@ -264,6 +282,7 @@ describe("recording a quick transaction", () => {
   it("refuses to add to a day another agent owns", async () => {
     const { tenant, location, worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
     const first = await recordQuickTransaction(baseInput());
     expect(first.success).toBe(true);
 
@@ -289,6 +308,7 @@ describe("recording a quick transaction", () => {
   it("refuses to add to a submitted day", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
     const first = await recordQuickTransaction(baseInput({ amount: 50 }));
     expect(first.success).toBe(true);
 
@@ -343,10 +363,16 @@ describe("dashboard read model", () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
 
+    const notStarted = await getQuickTransactionDay();
+    expect(notStarted?.canRecord).toBe(false);
+    expect(notStarted?.needsStartOfDay).toBe(true);
+    expect(notStarted?.accountId).toBeNull();
+
+    await openDay();
     const empty = await getQuickTransactionDay();
     expect(empty?.canRecord).toBe(true);
-    expect(empty?.accountId).toBeNull();
-    expect(empty?.summary).toBeNull();
+    expect(empty?.accountId).not.toBeNull();
+    expect(empty?.summary?.entryCount ?? 0).toBe(0);
 
     await recordQuickTransaction(baseInput({ amount: 30 }));
     await recordQuickTransaction(baseInput({ type: "cash_out", amount: 10 }));
@@ -381,6 +407,7 @@ describe("end-of-day connection", () => {
   it("derives the report from recorded entries and never counts principal as profit", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     await recordQuickTransaction(baseInput({ type: "cash_in", amount: 500 }));
     await recordQuickTransaction(baseInput({ type: "cash_out", amount: 200 }));
@@ -467,6 +494,7 @@ describe("end-of-day connection", () => {
   it("adds expenses as audited rows and subtracts them from accountability once", async () => {
     const { worker } = await fixture();
     await setWorkerSession(worker);
+    await openDay();
 
     await recordQuickTransaction(baseInput({ type: "cash_in", amount: 300 }));
     const accountId = (await getQuickTransactionDay())!.accountId!;

@@ -113,6 +113,15 @@ interface AccountDetail {
   }>;
   openingMomoFloat: number;
   openingCash: number;
+  startOfDayConfirmedAt?: string | null;
+  openingCashReason?: string | null;
+  openingFloatReason?: string | null;
+  totalCashIn?: number;
+  totalCashOut?: number;
+  manualCashIn?: number;
+  manualCashOut?: number;
+  manualAirtimeSale?: number;
+  additionalCommission?: number;
   debtsCollected: number;
   otherIncome?: number;
   commission: number;
@@ -161,8 +170,13 @@ export default function DailyAccountFormPage() {
   const [openingMomoFloat, setOpeningMomoFloat] = useState(0);
   const [closingCash, setClosingCash] = useState(0);
   const [closingMomoFloat, setClosingMomoFloat] = useState(0);
+  // Additional daily commission (not already on an individual transaction).
   const [commission, setCommission] = useState(0);
   const [debtsCollected, setDebtsCollected] = useState(0);
+  // Remaining totals not recorded as individual Quick Transactions.
+  const [manualCashIn, setManualCashIn] = useState(0);
+  const [manualCashOut, setManualCashOut] = useState(0);
+  const [manualAirtimeSale, setManualAirtimeSale] = useState(0);
   // Operational transfer only: physical cash up, E-cash down. It never enters
   // the combined expected closing total.
   const [airtimeSold, setAirtimeSold] = useState(0);
@@ -292,9 +306,30 @@ export default function DailyAccountFormPage() {
       setOpeningMomoFloat(Number(detail.openingMomoFloat));
       setClosingCash(Number(detail.closingCash));
       setClosingMomoFloat(Number(detail.closingMomoFloat));
-      setCommission(Number(detail.commission));
+      // Legacy aggregate rows stored the whole commission in `commission`.
+      // Ledger rows store only the additive part in `additionalCommission`.
+      setCommission(
+        detail.ledgerMode === "ledger"
+          ? Number(detail.additionalCommission ?? 0)
+          : Number(detail.additionalCommission || detail.commission)
+      );
       setDebtsCollected(Number(detail.debtsCollected));
       setAirtimeSold(Number(detail.totalAirtimeSold));
+      setManualCashIn(
+        detail.ledgerMode === "ledger"
+          ? Number(detail.manualCashIn ?? 0)
+          : Number(detail.manualCashIn || detail.totalCashIn || 0)
+      );
+      setManualCashOut(
+        detail.ledgerMode === "ledger"
+          ? Number(detail.manualCashOut ?? 0)
+          : Number(detail.manualCashOut || detail.totalCashOut || 0)
+      );
+      setManualAirtimeSale(
+        detail.ledgerMode === "ledger"
+          ? Number(detail.manualAirtimeSale ?? 0)
+          : Number(detail.manualAirtimeSale || detail.totalAirtimeSold || 0)
+      );
       setReconciliationNote(detail.reconciliationNote ?? "");
       setOpeningAdjustmentReason(detail.openingAdjustmentReason ?? "");
       setOpeningCashAdded(Number(detail.openingCashAdded ?? 0));
@@ -346,10 +381,23 @@ export default function DailyAccountFormPage() {
   // The manual inputs are hidden and ignored, so the same money cannot be
   // counted twice between the ledger and the closing form.
   const isLedger = account?.ledgerMode === "ledger";
-  const effectiveCommission = isLedger ? (ledgerSummary?.commission ?? commission) : commission;
+  const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+  const transactionCommission = isLedger ? (ledgerSummary?.transactionCommission ?? 0) : 0;
+  // Total commission = commission on individual transactions + additional daily commission.
+  const effectiveCommission = isLedger
+    ? roundMoney((ledgerSummary?.commission ?? 0) + commission)
+    : commission;
+  const effectiveCashIn = isLedger
+    ? roundMoney((ledgerSummary?.cashIn ?? 0) + manualCashIn)
+    : manualCashIn;
+  const effectiveCashOut = isLedger
+    ? roundMoney((ledgerSummary?.cashOut ?? 0) + manualCashOut)
+    : manualCashOut;
   const effectiveDebts = isLedger ? (ledgerSummary?.debtsCollected ?? debtsCollected) : debtsCollected;
   const effectiveOtherIncome = isLedger ? (ledgerSummary?.otherIncome ?? 0) : 0;
-  const effectiveAirtime = isLedger ? (ledgerSummary?.airtimeSold ?? airtimeSold) : airtimeSold;
+  const effectiveAirtime = isLedger
+    ? roundMoney((ledgerSummary?.airtimeSold ?? 0) + manualAirtimeSale)
+    : manualAirtimeSale;
   const effectiveExpenses = isLedger ? (ledgerSummary?.expenses ?? expensesTotal) : expensesTotal;
 
   const result = calculateReconciliation({
@@ -437,8 +485,12 @@ export default function DailyAccountFormPage() {
     formData.set("closingCash", String(closingCash));
     formData.set("closingMomoFloat", String(closingMomoFloat));
     formData.set("commission", String(commission));
+    formData.set("additionalCommission", String(commission));
     formData.set("debtsCollected", String(debtsCollected));
-    formData.set("totalAirtimeSold", String(airtimeSold));
+    formData.set("totalAirtimeSold", String(manualAirtimeSale));
+    formData.set("manualCashIn", String(manualCashIn));
+    formData.set("manualCashOut", String(manualCashOut));
+    formData.set("manualAirtimeSale", String(manualAirtimeSale));
     formData.set("reconciliationNote", reconciliationNote.trim());
     formData.set("openingAdjustmentReason", openingAdjustmentReason.trim());
     formData.set("openingCashAdded", String(openingCashAdded));
@@ -1217,6 +1269,53 @@ export default function DailyAccountFormPage() {
                 hint="The MoMo E-cash balance you actually see at closing."
                 tone="emerald"
               />
+              <MoneyField
+                id="commission"
+                label="Additional commission earned today"
+                value={commission}
+                onChange={setCommission}
+                hint="Only commission that was not already entered on individual transactions. Transaction commission is added automatically."
+                tone="emerald"
+              />
+              <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                <p className="text-sm font-bold text-slate-900">
+                  {isLedger ? "Remaining totals not recorded individually" : "Today's customer transaction totals"}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {isLedger
+                    ? `Already recorded from Quick Transactions: Cash In ${effectiveCashIn.toFixed(2)} total including your remaining entry below, transaction commission ${transactionCommission.toFixed(2)}. Enter only what was not recorded one by one.`
+                    : "Enter the day's Cash In, Cash Out and Airtime Sale totals. You can skip Quick Transactions entirely."}
+                </p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  <MoneyField
+                    id="manual-cash-in"
+                    label={isLedger ? "Remaining Cash In" : "Cash In"}
+                    value={manualCashIn}
+                    onChange={setManualCashIn}
+                    hint="The customer cash-in value, or the part not recorded individually."
+                    tone="emerald"
+                    nested
+                  />
+                  <MoneyField
+                    id="manual-cash-out"
+                    label={isLedger ? "Remaining Cash Out" : "Cash Out"}
+                    value={manualCashOut}
+                    onChange={setManualCashOut}
+                    hint="The customer cash-out value, or the part not recorded individually."
+                    tone="emerald"
+                    nested
+                  />
+                  <MoneyField
+                    id="manual-airtime-sale"
+                    label={isLedger ? "Remaining Airtime Sale" : "Airtime Sale"}
+                    value={manualAirtimeSale}
+                    onChange={setManualAirtimeSale}
+                    hint="Airtime is a transfer between cash and E-cash, not profit."
+                    tone="emerald"
+                    nested
+                  />
+                </div>
+              </div>
               {!isLedger && (
                 <>
               <div className="sm:col-span-2 overflow-hidden rounded-xl border border-emerald-200 bg-white">
@@ -1305,14 +1404,6 @@ export default function DailyAccountFormPage() {
                   </div>
                 </div>
               </div>
-              <MoneyField
-                id="commission"
-                label="Commission"
-                value={commission}
-                onChange={setCommission}
-                hint="Commission received today. If it was already in your opening E-cash, do not add it again."
-                tone="emerald"
-              />
               <div className="sm:col-span-2">
                 <MoneyField
                   id="debts-collected"
@@ -1323,17 +1414,6 @@ export default function DailyAccountFormPage() {
                   tone="emerald"
                 />
               </div>
-              <div className="sm:col-span-2 overflow-hidden rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                <MoneyField
-                  id="airtime-sold"
-                  label="Airtime Sold (GH₵)"
-                  value={airtimeSold}
-                  onChange={setAirtimeSold}
-                  hint="Enter the total value of airtime sold today. Physical cash rises and E-cash falls by the same amount, so the combined money does not change."
-                  tone="emerald"
-                  nested
-                />
-              </div>
                 </>
               )}
               {isLedger && (
@@ -1341,18 +1421,12 @@ export default function DailyAccountFormPage() {
               )}
               {isLedger && (
                 <div className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-sm text-sky-950">
-                  <p className="font-semibold">Commission, debts, other income, airtime and expenses come from today&apos;s recorded entries.</p>
+                  <p className="font-semibold">Transaction commission, debts, other income and expenses come from today&apos;s recorded entries.</p>
                   <p className="mt-1 text-xs text-sky-900">
-                    They are shown above and re-derived when you submit, so they
-                    cannot be counted twice. Only the counted closing cash and
-                    E-cash below are entered here.
+                    They are re-derived when you submit, so nothing is counted twice. Additional commission entered above is added once to transaction commission.
                   </p>
                   <p className="mt-1 text-xs text-sky-900">
-                    Commission <CediAmount amount={effectiveCommission} /> ·
-                    Debts <CediAmount amount={effectiveDebts} /> ·
-                    Other income <CediAmount amount={effectiveOtherIncome} /> ·
-                    Expenses <CediAmount amount={effectiveExpenses} /> ·
-                    Airtime <CediAmount amount={effectiveAirtime} />
+                    Transaction commission <CediAmount amount={transactionCommission} /> · Additional commission <CediAmount amount={commission} /> · Total commission <CediAmount amount={effectiveCommission} /> · Debts <CediAmount amount={effectiveDebts} /> · Other income <CediAmount amount={effectiveOtherIncome} /> · Expenses <CediAmount amount={effectiveExpenses} /> · Airtime <CediAmount amount={effectiveAirtime} />
                   </p>
                 </div>
               )}
@@ -1410,11 +1484,39 @@ export default function DailyAccountFormPage() {
 
             <div className="mt-4 space-y-2 border-t border-white/60 pt-4 text-sm">
               <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Opening physical cash</span>
+                <CediAmount amount={openingCash} className="font-semibold" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Opening E-cash</span>
+                <CediAmount amount={openingMomoFloat} className="font-semibold" />
+              </div>
+              <div className="flex justify-between gap-3">
                 <span className="text-slate-600">Opening Total</span>
                 <CediAmount amount={result.openingTotal} className="font-semibold" />
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-600">+ Commission</span>
+                <span className="text-slate-600">Cash In (transactions)</span>
+                <CediAmount amount={effectiveCashIn} className="font-semibold" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Cash Out (transactions)</span>
+                <CediAmount amount={effectiveCashOut} className="font-semibold" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Airtime Sale (operational only)</span>
+                <CediAmount amount={effectiveAirtime} className="font-semibold" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Transaction commission</span>
+                <CediAmount amount={transactionCommission} className="font-semibold text-emerald-800" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">Additional daily commission</span>
+                <CediAmount amount={isLedger ? commission : effectiveCommission} className="font-semibold text-emerald-800" />
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600">+ Total Commission</span>
                 <CediAmount amount={effectiveCommission} className="font-semibold text-emerald-800" />
               </div>
               <div className="flex justify-between gap-3">
@@ -1669,12 +1771,36 @@ export default function DailyAccountFormPage() {
       >
         <dl className="space-y-2 rounded-xl bg-slate-50 p-3 text-sm">
           <div className="flex justify-between gap-3">
-            <dt className="text-slate-500">Opening total</dt>
-            <dd className="font-semibold tnum"><CediAmount amount={result.openingTotal} /></dd>
+            <dt className="text-slate-500">Opening physical cash</dt>
+            <dd className="font-semibold tnum"><CediAmount amount={openingCash} /></dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-500">Opening E-cash</dt>
+            <dd className="font-semibold tnum"><CediAmount amount={openingMomoFloat} /></dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-500">Cash In / Cash Out / Airtime</dt>
+            <dd className="font-semibold tnum">
+              <CediAmount amount={effectiveCashIn} /> / <CediAmount amount={effectiveCashOut} /> / <CediAmount amount={effectiveAirtime} />
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-500">Transaction commission + Additional</dt>
+            <dd className="font-semibold tnum">
+              <CediAmount amount={transactionCommission} /> + <CediAmount amount={isLedger ? commission : effectiveCommission} /> = <CediAmount amount={effectiveCommission} />
+            </dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-slate-500">Net accountability increase</dt>
             <dd className="font-semibold tnum"><CediAmount amount={result.netIncrease} showSign /></dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-500">Closing physical cash</dt>
+            <dd className="font-semibold tnum"><CediAmount amount={closingCash} /></dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-500">Closing E-cash</dt>
+            <dd className="font-semibold tnum"><CediAmount amount={closingMomoFloat} /></dd>
           </div>
           <div className="flex justify-between gap-3 border-t border-slate-200 pt-2">
             <dt className="text-slate-500">Expected closing</dt>

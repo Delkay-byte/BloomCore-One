@@ -157,6 +157,24 @@ model DailyAccount {
   openingFloatWithdrawn     Decimal @default(0)
   openingAdjustmentReference String?
   openingFloatAdjustmentNote String?
+  // Explicit Start Business Day confirmation. Null on historical rows and on
+  // days created before this process existed; never back-filled with invented values.
+  startOfDayConfirmedAt DateTime?
+  startOfDayConfirmedBy String?
+  openingCashPrevious        Decimal?
+  openingFloatPrevious       Decimal?
+  openingCashDifference      Decimal?
+  openingFloatDifference     Decimal?
+  openingCashReasonCode      String?
+  openingFloatReasonCode     String?
+  openingCashReason          String?
+  openingFloatReason         String?
+  // Manual remainder entered at End-of-Day alongside individual Quick
+  // Transactions. Stored separately so a mixed day never double counts.
+  manualCashIn        Decimal @default(0)
+  manualCashOut       Decimal @default(0)
+  manualAirtimeSale   Decimal @default(0)
+  additionalCommission Decimal @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -206,10 +224,14 @@ model MomoTransaction {
   /// inflow | outflow | neutral | reversal
   direction             String
   amount                Decimal  @default(0)
-  /// Provider/business commission earned on this transaction. A day-total
-  /// commission row (type=commission) takes precedence over per-transaction
-  /// commission so the same money is never counted twice.
+  /// Provider/business commission earned on this transaction. Recorded once
+  /// at entry; additional daily commission is added separately at End-of-Day.
   commissionAmount      Decimal  @default(0)
+  /// Customer/recipient mobile number, normalized for search (+233...).
+  /// Null on historical rows where it was never captured; never invented.
+  customerPhone         String?
+  /// Original text the agent submitted, retained for audit.
+  customerPhoneRaw      String?
   businessDate          DateTime
   occurredAt            DateTime
   /// Operator business reference; unique per tenant.
@@ -253,6 +275,8 @@ model MomoTransaction {
   @@index([dailyAccountId, status])
   @@index([type, status])
   @@index([tenantId, verificationStatus])
+  @@index([tenantId, customerPhone])
+  @@index([tenantId, workerId, businessDate])
   @@index([createdAt])
 }
 

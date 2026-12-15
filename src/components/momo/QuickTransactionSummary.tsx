@@ -139,7 +139,7 @@ export default function QuickTransactionSummary({
 
       {summary && summary.entryCount > 0 && (
         <>
-          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-4">
+          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-5">
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                 Cash In
@@ -166,11 +166,24 @@ export default function QuickTransactionSummary({
             </div>
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                Transaction commission
+              </dt>
+              <dd className="tnum text-sm font-bold text-slate-800">
+                <CediAmount amount={summary.transactionCommission} />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                 Entries
               </dt>
               <dd className="tnum text-sm font-bold text-slate-800">{summary.entryCount}</dd>
             </div>
           </dl>
+
+          <p className="mt-2 text-xs text-slate-500">
+            Amounts above are from individual transactions. Enter any remaining totals and additional
+            commission in End-of-Day below.
+          </p>
 
           <ul className="mt-3 divide-y divide-slate-100">
             {entries.slice(0, 8).map((entry) => (
@@ -184,14 +197,24 @@ export default function QuickTransactionSummary({
                       </span>
                     )}
                   </p>
+                  <p className="truncate text-[11px] text-slate-600">
+                    {entry.customerPhone ? entry.customerPhone : "Phone not recorded (historical entry)"}
+                  </p>
                   <p className="truncate font-mono text-[11px] text-slate-500">
                     {entry.reference}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="tnum text-sm font-semibold text-slate-900">
-                    <CediAmount amount={entry.amount} />
-                  </span>
+                  <div className="text-right">
+                    <span className="tnum block text-sm font-semibold text-slate-900">
+                      <CediAmount amount={entry.amount} />
+                    </span>
+                    {entry.commissionAmount > 0 && (
+                      <span className="tnum block text-[11px] text-emerald-700">
+                        Commission <CediAmount amount={entry.commissionAmount} />
+                      </span>
+                    )}
+                  </div>
                   {draft && entry.status === "recorded" && (
                     <button
                       type="button"

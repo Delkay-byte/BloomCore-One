@@ -20,9 +20,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Loader2,
+  Phone,
   Plus,
   Smartphone,
 } from "lucide-react";
+import { normalizeGhanaPhone } from "@/lib/customer-phone";
 import {
   getQuickTransactionDay,
   recordQuickTransaction,
@@ -87,7 +89,7 @@ function nowValue(businessDate: string): string {
   return `${businessDate}T${hh}:${mm}`;
 }
 
-export default function QuickTransactionPanel() {
+export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [open, setOpen] = useState(false);
   const [day, setDay] = useState<QuickTransactionDay | null>(null);
   const [loading, setLoading] = useState(true);
@@ -95,7 +97,9 @@ export default function QuickTransactionPanel() {
 
   const [type, setType] = useState<string>("cash_in");
   const [network, setNetwork] = useState<string>("mtn");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [amount, setAmount] = useState("");
+  const [commissionAmount, setCommissionAmount] = useState("");
   const [reference, setReference] = useState("");
   const [externalReference, setExternalReference] = useState("");
   const [note, setNote] = useState("");
@@ -104,7 +108,7 @@ export default function QuickTransactionPanel() {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState<{ label: string; amount: number } | null>(null);
+  const [saved, setSaved] = useState<{ label: string; amount: number; reference: string } | null>(null);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const idempotencyKey = useRef(newKey());
 
@@ -131,7 +135,7 @@ export default function QuickTransactionPanel() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   useEffect(() => {
     if (open && !loading) {
@@ -143,11 +147,28 @@ export default function QuickTransactionPanel() {
 
   async function handleSave() {
     if (saving || !day) return;
+    if (!day.canRecord) {
+      setError(day.blockedReason ?? "Start your business day before recording a transaction.");
+      return;
+    }
+    const phone = normalizeGhanaPhone(customerPhone);
+    if (!phone.ok) {
+      setError(phone.error);
+      return;
+    }
     const value = Number.parseFloat(amount);
     if (!Number.isFinite(value) || value <= 0) {
       setError("Enter the amount the customer paid or received.");
       amountRef.current?.focus();
       return;
+    }
+    let commission = 0;
+    if (commissionAmount.trim() !== "") {
+      commission = Number.parseFloat(commissionAmount);
+      if (!Number.isFinite(commission) || commission < 0) {
+        setError("Commission must be zero or more. Leave it blank if it is not known.");
+        return;
+      }
     }
     if (!reference.trim()) {
       setError("A reference is needed. Tap New reference to create one.");
@@ -161,7 +182,9 @@ export default function QuickTransactionPanel() {
       const result = await recordQuickTransaction({
         type,
         network,
+        customerPhone: customerPhone.trim(),
         amount: value,
+        commissionAmount: commission,
         reference: reference.trim(),
         occurredAt: occurredAt ? new Date(occurredAt).toISOString() : undefined,
         externalReference: externalReference.trim() || null,
@@ -175,7 +198,11 @@ export default function QuickTransactionPanel() {
       }
 
       const label = TYPES.find((entry) => entry.value === type)?.label ?? "Transaction";
-      setSaved({ label, amount: result.data.entry.amount });
+      setSaved({
+        label,
+        amount: result.data.entry.amount,
+        reference: result.data.entry.reference,
+      });
       setSummary(result.data.summary);
       setDay((current) =>
         current
@@ -190,7 +217,9 @@ export default function QuickTransactionPanel() {
 
       // Ready for the next customer: clear what belongs to this one, keep the
       // type and network because the next customer usually matches.
+      setCustomerPhone("");
       setAmount("");
+      setCommissionAmount("");
       setExternalReference("");
       setNote("");
       setShowMore(false);
@@ -209,7 +238,9 @@ export default function QuickTransactionPanel() {
     setError("");
     if (day) setReference(newReference(day.businessDate));
     idempotencyKey.current = newKey();
+    setCustomerPhone("");
     setAmount("");
+    setCommissionAmount("");
     setExternalReference("");
     setNote("");
     amountRef.current?.focus();
@@ -277,9 +308,17 @@ export default function QuickTransactionPanel() {
       )}
 
       {!loading && !loadError && day && !day.canRecord && (
-        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          {day.blockedReason}
-        </p>
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>{day.blockedReason}</p>
+          {day.needsStartOfDay && (
+            <a
+              href="#start-of-day"
+              className="mt-1 inline-block font-semibold underline underline-offset-2"
+            >
+              Start your business day
+            </a>
+          )}
+        </div>
       )}
 
       {open && day && (
@@ -323,6 +362,35 @@ export default function QuickTransactionPanel() {
             <legend className="sr-only">Transaction details</legend>
 
             <div>
+              <label htmlFor="quick-customer-phone" className="form-label">
+                Customer phone number
+              </label>
+              <div className="mt-1 flex items-center rounded-xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand-600">
+                <Phone size={16} className="flex-none text-slate-400" aria-hidden />
+                <input
+                  id="quick-customer-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  maxLength={30}
+                  required
+                  placeholder="0244 123 456"
+                  aria-describedby="quick-customer-phone-help"
+                  value={customerPhone}
+                  onChange={(event) => {
+                    setCustomerPhone(event.target.value);
+                    setError("");
+                    setSaved(null);
+                  }}
+                  className="w-full !border-0 !bg-transparent !px-2 !py-3 !shadow-none focus:!ring-0"
+                />
+              </div>
+              <p id="quick-customer-phone-help" className="mt-1 text-xs text-slate-500">
+                The customer or recipient number. You can type 0244… or +233…
+              </p>
+            </div>
+
+            <div>
               <p className="form-label" id="quick-type-label">
                 What happened?
               </p>
@@ -360,6 +428,52 @@ export default function QuickTransactionPanel() {
                   );
                 })}
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="quick-commission" className="form-label">
+                Commission (optional)
+              </label>
+              <div className="mt-1 flex items-center rounded-xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand-600">
+                <span className="text-sm font-semibold text-slate-500" aria-hidden>
+                  GH₵
+                </span>
+                <input
+                  id="quick-commission"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  autoComplete="off"
+                  placeholder="Leave blank if not known"
+                  value={commissionAmount}
+                  onChange={(event) => {
+                    setCommissionAmount(event.target.value);
+                    setError("");
+                  }}
+                  aria-describedby="quick-commission-help"
+                  className="amount-input !border-0 !bg-transparent !px-2 !py-2.5 !shadow-none focus:!ring-0"
+                />
+              </div>
+              <p id="quick-commission-help" className="mt-1 text-xs text-slate-500">
+                Only if you already know it. Any other commission is added at End-of-Day.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="quick-note-main" className="form-label">
+                Note (optional)
+              </label>
+              <input
+                id="quick-note-main"
+                type="text"
+                maxLength={300}
+                autoComplete="off"
+                placeholder="Anything you want to remember"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                className="mt-1 w-full"
+              />
             </div>
 
             <div>
@@ -497,21 +611,6 @@ export default function QuickTransactionPanel() {
                     className="mt-1 w-full"
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="quick-note" className="form-label">
-                    Note
-                  </label>
-                  <input
-                    id="quick-note"
-                    type="text"
-                    maxLength={300}
-                    autoComplete="off"
-                    placeholder="Anything you want to remember"
-                    value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    className="mt-1 w-full"
-                  />
-                </div>
               </div>
             </details>
 
@@ -554,8 +653,8 @@ export default function QuickTransactionPanel() {
                     {saved.label} of <CediAmount amount={saved.amount} /> saved.
                   </p>
                   <p className="mt-0.5 text-emerald-800">
-                    It is on today&apos;s report. Enter the next customer&apos;s amount, or tap
-                    Next customer.
+                    Reference <span className="font-mono font-semibold">{saved.reference}</span>. It
+                    is on today&apos;s report. Enter the next customer or tap Next customer.
                   </p>
                 </div>
               </div>
@@ -573,6 +672,9 @@ export default function QuickTransactionPanel() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-slate-800">
                         {entry.typeLabel} · {entry.networkLabel}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {entry.customerPhone ? entry.customerPhone : "Phone not recorded"}
                       </p>
                       <p className="truncate font-mono text-[11px] text-slate-500">
                         {entry.reference}

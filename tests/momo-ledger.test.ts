@@ -217,8 +217,11 @@ describe("ledger totals", () => {
       { type: "cash_in", amount: 100, commissionAmount: 3, status: "recorded" },
       { type: "commission", amount: 20, status: "recorded" },
     ]);
-    expect(withDayTotal.commissionBasis).toBe("day_total");
-    expect(withDayTotal.commission).toBe(20);
+    // Total commission = transaction commission + additional daily commission.
+    expect(withDayTotal.commissionBasis).toBe("combined");
+    expect(withDayTotal.transactionCommission).toBe(3);
+    expect(withDayTotal.additionalCommission).toBe(20);
+    expect(withDayTotal.commission).toBe(23);
   });
 
   it("excludes reversed, corrected and reversal rows from effective totals", () => {
