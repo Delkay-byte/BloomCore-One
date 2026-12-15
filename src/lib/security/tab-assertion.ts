@@ -21,6 +21,15 @@ export const TAB_ASSERTION_HEADER = "x-bloomcore-tab-assertion";
 export const TAB_ASSERTION_AUDIENCE = "bloomcore-one:tab-assertion";
 export const TAB_ASSERTION_SECONDS = 120;
 /**
+ * Lifetime for an assertion that carries a blocked subscription state.
+ *
+ * A confirmed payment must take effect on the next navigation, so the state is
+ * re-resolved quickly instead of being trusted for the full two minutes. Both
+ * mint sites (tab enrolment and the assertion route) use this one constant so
+ * they cannot drift apart.
+ */
+export const TAB_ASSERTION_BLOCKED_SECONDS = 15;
+/**
  * Signed assertion-policy version.
  *
  * Bumped whenever the routing contract tightens, so an assertion minted

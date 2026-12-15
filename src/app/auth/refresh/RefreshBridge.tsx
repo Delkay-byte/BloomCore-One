@@ -4,6 +4,38 @@ import { useCallback, useEffect, useState } from "react";
 
 type Phase = "working" | "failed";
 
+/**
+ * Wait briefly for a service worker to control this page.
+ *
+ * A worker that has just been installed (or that has just finished an update
+ * after a deployment) claims existing clients in a later task, so
+ * `navigator.serviceWorker.controller` can still be null on the first render.
+ * Treating that as a hard failure left a page loaded while the browser was
+ * "still finishing an update" with no way to refresh at all.
+ */
+function waitForController(timeoutMs: number): Promise<ServiceWorker | null> {
+  const existing = navigator.serviceWorker?.controller;
+  if (existing) return Promise.resolve(existing);
+  const container = navigator.serviceWorker;
+  if (!container) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: ServiceWorker | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      container.removeEventListener("controllerchange", onChange);
+      resolve(value);
+    };
+    const onChange = () => finish(container.controller ?? null);
+    const timer = window.setTimeout(
+      () => finish(container.controller ?? null),
+      timeoutMs
+    );
+    container.addEventListener("controllerchange", onChange);
+  });
+}
+
 export default function RefreshBridge({
   next,
   again,
@@ -16,32 +48,42 @@ export default function RefreshBridge({
   useEffect(() => {
     if (again) return;
     let cancelled = false;
-    const controller = navigator.serviceWorker?.controller;
-    if (!controller) {
-      setPhase("failed");
-      return;
-    }
-    const channel = new MessageChannel();
-    const timer = window.setTimeout(() => {
+    let channel: MessageChannel | null = null;
+    let timer: number | undefined;
+
+    const fail = () => {
       if (!cancelled) setPhase("failed");
-    }, 8000);
-    channel.port1.onmessage = (event: MessageEvent) => {
-      window.clearTimeout(timer);
+    };
+
+    void (async () => {
+      const controller = await waitForController(4000);
       if (cancelled) return;
-      const data = event.data as { refreshed?: boolean } | null;
-      if (data && data.refreshed) {
-        window.location.replace(next);
+      if (!controller) {
+        fail();
         return;
       }
-      setPhase("failed");
-    };
-    controller.postMessage(
-      { type: "refresh-assertion", requestId: crypto.randomUUID() },
-      [channel.port2]
-    );
+      channel = new MessageChannel();
+      timer = window.setTimeout(fail, 8000);
+      channel.port1.onmessage = (event: MessageEvent) => {
+        window.clearTimeout(timer);
+        if (cancelled) return;
+        const data = event.data as { refreshed?: boolean } | null;
+        if (data && data.refreshed) {
+          window.location.replace(next);
+          return;
+        }
+        setPhase("failed");
+      };
+      controller.postMessage(
+        { type: "refresh-assertion", requestId: crypto.randomUUID() },
+        [channel.port2]
+      );
+    })();
+
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      channel?.port1.close();
     };
   }, [again, next]);
 

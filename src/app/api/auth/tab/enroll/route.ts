@@ -7,10 +7,15 @@ import {
   SESSION_POLICY,
   type JwtPayload,
 } from "@/lib/auth";
-import { createTabAssertion } from "@/lib/security/tab-assertion";
+import {
+  createTabAssertion,
+  TAB_ASSERTION_BLOCKED_SECONDS,
+  TAB_ASSERTION_SECONDS,
+} from "@/lib/security/tab-assertion";
 import { tabSurfaceForPayload } from "@/lib/security/tab-proof";
 import { verifyPlatformToken } from "@/lib/platform-auth";
 import { mfaPolicy } from "@/lib/security/config";
+import { resolveActorSubscriptionAccess } from "@/lib/billing/access";
 import {
   createSessionRecord,
   isSessionRecordActive,
@@ -26,6 +31,17 @@ export const dynamic = "force-dynamic";
  * proof-of-possession credential. The browser generates a non-extractable
  * ECDSA key pair and sends only the public JWK. The login token is never stored
  * by the tab transport after this call.
+ *
+ * The assertion minted here is the one the browser carries on its FIRST
+ * navigation after sign-in (and after MFA), so it must satisfy the same policy
+ * contract as the assertion `/api/auth/tab/assertion` re-mints later: a
+ * business-tenant surface carries the server-resolved subscription state.
+ * Minting it without that state made every login look "stale" to the
+ * middleware, which redirected the brand-new session to the assertion-refresh
+ * bridge before any workspace could render. That put one extra service-worker
+ * round trip on the critical path of every sign-in, and a browser whose worker
+ * had not yet claimed the new document was left on a data-free refresh screen
+ * even though its session and tab credential were valid.
  */
 export async function POST(request: NextRequest): Promise<Response> {
   const authorization = request.headers.get("authorization") ?? "";
@@ -148,10 +164,33 @@ export async function POST(request: NextRequest): Promise<Response> {
     },
   });
 
+  // Resolve the subscription state exactly as the assertion route does. The
+  // guard and the routing gate must agree from the very first request, or an
+  // authorised account is bounced for a claim its own guards allow and an
+  // unpaid one reaches a page it should not.
+  const isTenantSession =
+    payload.kind !== "platform" &&
+    typeof payload.tenantId === "string" &&
+    payload.tenantId.length > 0 &&
+    (surface === "admin" || surface === "momo" || surface === "susu");
+
+  let subscription: { ok: boolean; reason?: string } | undefined;
+  let ttl = TAB_ASSERTION_SECONDS;
+  if (isTenantSession) {
+    const access = await resolveActorSubscriptionAccess(
+      payload.tenantId as string,
+      payload.userId
+    );
+    subscription = { ok: access.operable, reason: access.reason };
+    if (!access.operable) ttl = TAB_ASSERTION_BLOCKED_SECONDS;
+  }
+
   const assertion = await createTabAssertion({
     sessionId: payload.jti,
     module: surface,
     payload,
+    subscription,
+    ttlSeconds: ttl,
   });
 
   return NextResponse.json(
@@ -160,7 +199,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       sessionId: credential.sessionId,
       module: surface,
       assertion,
-      assertionExpiresIn: 120,
+      assertionExpiresIn: ttl,
       sessionExpiresIn: SESSION_POLICY.ABSOLUTE_TIMEOUT_SECONDS,
     },
     { headers: { "cache-control": "no-store" } }

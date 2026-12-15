@@ -144,4 +144,50 @@ test.describe("post-write RSC session", () => {
       }
     }
   });
+
+  /**
+   * A just-created session must reach its workspace directly.
+   *
+   * The assertion minted at tab enrolment used to omit the server-resolved
+   * subscription state, so the middleware classified every fresh login as
+   * stale and redirected it to /auth/refresh. That screen can only be repaired
+   * by the service worker, so a browser that had not yet handed the new
+   * document to its worker was left on the data-free refresh page even though
+   * the session and tab credential were valid.
+   */
+  test("a fresh login reaches the workspace without the assertion-refresh bridge", async ({
+    browser,
+  }) => {
+    const cases = [
+      { login: loginWorker, prefix: "/worker/" },
+      { login: loginAdmin, prefix: "/admin/" },
+      { login: loginCollector, prefix: "/collector/" },
+    ] as const;
+
+    for (const item of cases) {
+      const context = await browser.newContext({
+        baseURL: process.env.E2E_BASE_URL || "http://localhost:3100",
+      });
+      const page = await context.newPage();
+      const bridge: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().includes("/auth/refresh")) bridge.push(request.url());
+      });
+      page.on("framenavigated", (frame) => {
+        if (frame !== page.mainFrame()) return;
+        if (frame.url().includes("/auth/refresh")) bridge.push(frame.url());
+      });
+      try {
+        await item.login(page);
+        expect(
+          bridge,
+          `${item.prefix} login was routed through the refresh bridge: ${bridge.join("\n")}`
+        ).toEqual([]);
+        expect(page.url()).toContain(item.prefix);
+        await expect(page.getByRole("heading").first()).toBeVisible();
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

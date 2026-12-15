@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { createTabAssertion, TAB_ASSERTION_SECONDS } from "@/lib/security/tab-assertion";
+import {
+  createTabAssertion,
+  TAB_ASSERTION_BLOCKED_SECONDS,
+  TAB_ASSERTION_SECONDS,
+} from "@/lib/security/tab-assertion";
 import { verifyTabProof } from "@/lib/security/tab-proof";
 import { resolveActorSubscriptionAccess } from "@/lib/billing/access";
 
@@ -16,11 +20,10 @@ export const dynamic = "force-dynamic";
  * The assertion carries the server-resolved subscription state for tenant
  * sessions, computed here with database access from the canonical tenant —
  * never from anything the browser supplied. A tenant whose package cannot
- * start money operations receives a short-lived assertion (15 seconds) so a
- * confirmed payment takes effect on the next navigation instead of being
- * trapped behind a stale 120-second claim.
+ * start money operations receives a short-lived assertion so a confirmed
+ * payment takes effect on the next navigation instead of being trapped behind
+ * a stale two-minute claim.
  */
-const BLOCKED_ASSERTION_SECONDS = 15;
 
 export async function POST(): Promise<Response> {
   const verified = await verifyTabProof("any");
@@ -46,7 +49,7 @@ export async function POST(): Promise<Response> {
       payload.userId
     );
     subscription = { ok: access.operable, reason: access.reason };
-    if (!access.operable) ttl = BLOCKED_ASSERTION_SECONDS;
+    if (!access.operable) ttl = TAB_ASSERTION_BLOCKED_SECONDS;
   }
 
   const assertion = await createTabAssertion({
