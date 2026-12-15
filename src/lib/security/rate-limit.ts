@@ -110,6 +110,11 @@ export async function consumeRateLimit(
     const resetAt = row?.expiresAt ?? windowEnd;
     const allowed = count <= policy.limit;
 
+    // One structured line per blocked request, carrying the scope as its own
+    // field so production logs prove enforcement instead of hiding it inside a
+    // message string. `logSecurityEvent` writes `event/outcome/reason`, none of
+    // which contain the literal "ratelimit", so blocked attempts (and the
+    // fail-closed path below) previously left no searchable trace.
     if (!allowed) {
       logSecurityEvent({
         event: "ratelimit.blocked",
@@ -117,6 +122,19 @@ export async function consumeRateLimit(
         reason: scope,
         actorType: "anonymous",
       });
+      console.warn(
+        JSON.stringify({
+          kind: "ratelimit",
+          decision: "blocked",
+          scope,
+          limit: policy.limit,
+          count,
+          retryAfterSeconds: Math.max(
+            1,
+            Math.ceil((resetAt.getTime() - now) / 1000)
+          ),
+        })
+      );
     }
 
     void cleanupExpired(now);
@@ -139,6 +157,15 @@ export async function consumeRateLimit(
       reason: scope,
       actorType: "anonymous",
     });
+    console.warn(
+      JSON.stringify({
+        kind: "ratelimit",
+        decision: "fail_closed",
+        scope,
+        limit: policy.limit,
+        retryAfterSeconds: 60,
+      })
+    );
     return {
       allowed: false,
       limit: policy.limit,

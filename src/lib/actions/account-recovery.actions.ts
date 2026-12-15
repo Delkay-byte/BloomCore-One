@@ -138,6 +138,16 @@ async function verifyActorStepUp(
 ): Promise<boolean> {
   if (!actor.mfaEnabled) return true;
   if (!code) return false;
+  // SEC-15: the step-up path verifies a TOTP/recovery code exactly like the
+  // sign-in challenge does, so it must consume the same per-subject bucket.
+  // Without this, every recovery mutation was an unmetered code oracle whose
+  // verification work is only bounded by the coarser adminSensitive scope.
+  const limit = await consumeRateLimit(
+    "mfa:subject",
+    `user:${actor.id}`,
+    RATE_LIMITS.mfaSubject
+  );
+  if (!limit.allowed) return false;
   const result = await verifyMfaCode({
     subjectType: actor.kind === "platform" ? "platform" : "user",
     subjectId: actor.id,

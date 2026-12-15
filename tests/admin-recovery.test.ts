@@ -291,4 +291,61 @@ describe("administrator-assisted recovery", () => {
     expect(updated?.mfaEnabled).toBe(false);
     expect(updated?.mfaSecret).toBeNull();
   });
+
+  it("meters step-up codes with the MFA subject budget before verifying them", async () => {
+    // Step-up is a code oracle exactly like the sign-in challenge: an enrolled
+    // administrator can present codes here as often as they can sign in. It must
+    // therefore consume the same per-subject bucket and stop at the limit
+    // instead of running verification (and replay bookkeeping) again.
+    const tenant = await createTestTenant();
+    const admin = await createTestAdmin({ tenantId: tenant.id });
+    const worker = await createWorker(tenant.id, "e2");
+    const bcrypt = await import("bcryptjs");
+    const { encryptSecret } = await import("@/lib/security/crypto");
+    await prisma.user.update({
+      where: { id: admin.id },
+      data: {
+        mfaEnabled: true,
+        mfaSecret: encryptSecret("JBSWY3DPEHPK3PXP"),
+        passwordHash: await bcrypt.hash("Test1234!", 4),
+      },
+    });
+    await prisma.user.update({
+      where: { id: worker.id },
+      data: { mfaEnabled: true, mfaSecret: "v1:fake:fake:fake" },
+    });
+    await setTenantAdmin(admin);
+
+    const attempt = () =>
+      resetAccountMfa({
+        targetType: "user",
+        targetIdentifier: worker.email,
+        reason: "Identity verified for a step-up rate-limit check.",
+        stepUpCode: "000000",
+      });
+
+    // The budget is five attempts; every one is refused as a wrong code.
+    for (let i = 0; i < 5; i += 1) {
+      const result = await attempt();
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("authenticator code");
+    }
+
+    // The sixth is refused before any verification runs and before the MFA
+    // management budget is consulted.
+    const blocked = await attempt();
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toContain("authenticator code");
+
+    const counters = await prisma.rateLimitCounter.findMany({
+      where: { key: { startsWith: "mfa:subject:" } },
+    });
+    expect(counters).toHaveLength(1);
+    expect(counters[0].count).toBe(6);
+    // No MFA state changed on any refused attempt.
+    const stillEnrolled = await prisma.user.findUnique({
+      where: { id: worker.id },
+    });
+    expect(stillEnrolled?.mfaEnabled).toBe(true);
+  });
 });
