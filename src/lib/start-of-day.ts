@@ -2,16 +2,14 @@
  * Start Business Day — shared rules for opening physical cash and e-cash.
  *
  * The previous close is a suggestion, never an automatic truth. The agent
- * confirms the actual opening position. When an opening pocket differs from
- * the previous close by the existing GH₵1 materiality boundary, a reason is
- * required and recorded with the previous amount, actual amount, difference,
- * agent, business date and timestamp.
+ * confirms the actual opening position. Every non-zero difference in either
+ * pocket (physical cash or e-cash) requires a reason. The reason is recorded with
+ * the previous amount, actual amount, difference, agent, business date and
+ * timestamp. There is no tolerance band for Start-of-Day.
  *
  * A previous day's submitted report is never adjusted to make today's opening
  * match.
  */
-
-export const OPENING_MATERIAL_DIFFERENCE = 1;
 
 export const OPENING_REASON_OPTIONS = [
   {
@@ -39,7 +37,9 @@ export function reasonLabel(code: string): string {
 
 export function isMaterialOpeningDifference(actual: number, previous: number | null): boolean {
   if (previous === null) return false;
-  return Math.abs(actual - previous) >= OPENING_MATERIAL_DIFFERENCE;
+  // Compare in pesewas so any real non-zero difference needs a reason and
+  // floating-point noise does not create a false discrepancy.
+  return Math.round(actual * 100) !== Math.round(previous * 100);
 }
 
 export interface OpeningReasonCheck {

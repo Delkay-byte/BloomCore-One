@@ -12,9 +12,10 @@ import {
 } from "@/lib/actions/start-of-day.actions";
 import { isMaterialOpeningDifference } from "@/lib/start-of-day";
 
-function parseAmount(value: string): number {
+function parseAmount(value: string): number | null {
+  if (value.trim() === "") return null;
   const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export default function StartOfDayCard({
@@ -41,8 +42,24 @@ export default function StartOfDayCard({
       const loaded = await getStartOfDayStatus();
       setStatus(loaded);
       if (loaded) {
-        setOpeningCash((current) => current || String(loaded.previous.closingCash));
-        setOpeningFloat((current) => current || String(loaded.previous.closingMomoFloat));
+        const suggestedCash =
+          loaded.legacyDraft && loaded.legacyOpeningCash !== null
+            ? loaded.legacyOpeningCash
+            : loaded.previous.available
+              ? loaded.previous.closingCash
+              : null;
+        const suggestedFloat =
+          loaded.legacyDraft && loaded.legacyOpeningFloat !== null
+            ? loaded.legacyOpeningFloat
+            : loaded.previous.available
+              ? loaded.previous.closingMomoFloat
+              : null;
+        setOpeningCash((current) =>
+          current !== "" ? current : suggestedCash !== null ? String(suggestedCash) : ""
+        );
+        setOpeningFloat((current) =>
+          current !== "" ? current : suggestedFloat !== null ? String(suggestedFloat) : ""
+        );
       }
     } catch {
       setError("Business day status could not be loaded. Check your connection and try again.");
@@ -59,12 +76,22 @@ export default function StartOfDayCard({
   const floatValue = parseAmount(openingFloat);
   const previousCash = status?.previous.available ? status.previous.closingCash : null;
   const previousFloat = status?.previous.available ? status.previous.closingMomoFloat : null;
-  const cashDiffMaterial = isMaterialOpeningDifference(cashValue, previousCash);
-  const floatDiffMaterial = isMaterialOpeningDifference(floatValue, previousFloat);
+  const cashDiffMaterial =
+    cashValue !== null && isMaterialOpeningDifference(cashValue, previousCash);
+  const floatDiffMaterial =
+    floatValue !== null && isMaterialOpeningDifference(floatValue, previousFloat);
   const reasons = useMemo(() => status?.reasons ?? [], [status]);
 
   async function handleStart() {
     if (saving || !status) return;
+    if (cashValue === null) {
+      setError("Enter the opening physical cash you counted. Enter 0 if there is none.");
+      return;
+    }
+    if (floatValue === null) {
+      setError("Enter the opening E-cash you counted. Enter 0 if there is none.");
+      return;
+    }
     if (cashDiffMaterial && !cashReasonCode) {
       setError("Choose why today's opening physical cash is different from yesterday's closing amount.");
       return;
@@ -175,7 +202,7 @@ export default function StartOfDayCard({
             Step 1 · Start Business Day
           </p>
           <h2 id="start-of-day-heading" className="text-lg font-semibold text-slate-900">
-            Confirm your opening money
+            {status.legacyDraft ? "Confirm opening money for today's draft" : "Confirm your opening money"}
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             Check the money you actually have before trading today. Yesterday&apos;s closing is only a
@@ -190,6 +217,25 @@ export default function StartOfDayCard({
         </p>
       ) : (
         <>
+          {status.legacyDraft && (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+              <p className="font-semibold">Existing draft needs opening confirmation</p>
+              <p className="mt-0.5 text-xs">
+                Today&apos;s draft was created before Start Business Day. Your saved draft data is
+                kept. Confirm the actual opening physical cash and E-cash to continue. The original
+                draft values are preserved in the record.
+              </p>
+              {status.legacyOpeningCash !== null && status.legacyOpeningFloat !== null && (
+                <p className="mt-1 text-xs">
+                  Saved draft opening: physical cash{" "}
+                  <CediAmount amount={status.legacyOpeningCash} /> · E-cash{" "}
+                  <CediAmount amount={status.legacyOpeningFloat} />. These are shown below for
+                  confirmation.
+                </p>
+              )}
+            </div>
+          )}
+
           {status.previous.available && (
             <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 px-3.5 py-3 text-sm text-indigo-900">
               <p className="font-semibold">
@@ -255,8 +301,8 @@ export default function StartOfDayCard({
               </p>
               <p className="mt-0.5 text-xs text-amber-900">
                 Yesterday closed at <CediAmount amount={previousCash ?? 0} />. Today you counted{" "}
-                <CediAmount amount={cashValue} /> (difference{" "}
-                <CediAmount amount={cashValue - (previousCash ?? 0)} showSign />).
+                <CediAmount amount={cashValue ?? 0} /> (difference{" "}
+                <CediAmount amount={(cashValue ?? 0) - (previousCash ?? 0)} showSign />).
               </p>
               <label htmlFor="start-cash-reason" className="form-label mt-2 block">
                 Reason
@@ -298,8 +344,8 @@ export default function StartOfDayCard({
               </p>
               <p className="mt-0.5 text-xs text-amber-900">
                 Yesterday closed at <CediAmount amount={previousFloat ?? 0} />. Today you counted{" "}
-                <CediAmount amount={floatValue} /> (difference{" "}
-                <CediAmount amount={floatValue - (previousFloat ?? 0)} showSign />).
+                <CediAmount amount={floatValue ?? 0} /> (difference{" "}
+                <CediAmount amount={(floatValue ?? 0) - (previousFloat ?? 0)} showSign />).
               </p>
               <label htmlFor="start-float-reason" className="form-label mt-2 block">
                 Reason

@@ -271,6 +271,7 @@ export async function recordMomoTransaction(
       businessDate: true,
       status: true,
       ledgerMode: true,
+      startOfDayConfirmedAt: true,
     },
   });
   if (!account) return { success: false, error: DENIED };
@@ -294,6 +295,17 @@ export async function recordMomoTransaction(
     if (!locationId || locationId !== account.locationId) {
       return { success: false, error: DENIED };
     }
+  }
+
+  // Every new transaction must belong to a day that was explicitly opened
+  // with confirmed actual opening balances. This is the server boundary for
+  // callers that bypass the Quick Transaction screen.
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      success: false,
+      error:
+        "Confirm the opening physical cash and E-cash for this business day before recording transactions.",
+    };
   }
 
   const occurredAt = new Date(values.occurredAt);

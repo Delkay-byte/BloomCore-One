@@ -41,6 +41,10 @@ export interface StartOfDayStatus {
   confirmedAt: string | null;
   canStart: boolean;
   blockedReason: string | null;
+  /** True when today's existing draft was created before Start Business Day. */
+  legacyDraft: boolean;
+  legacyOpeningCash: number | null;
+  legacyOpeningFloat: number | null;
   previous: {
     available: boolean;
     accountId: string | null;
@@ -118,6 +122,7 @@ export async function getStartOfDayStatus(
         openingCash: true,
         openingMomoFloat: true,
         startOfDayConfirmedAt: true,
+        startOfDaySource: true,
       },
     }),
     findPreviousSubmittedClose({
@@ -140,6 +145,9 @@ export async function getStartOfDayStatus(
     confirmedAt: null,
     canStart: active,
     blockedReason: active ? null : "This location is not active. Ask your administrator.",
+    legacyDraft: false,
+    legacyOpeningCash: null,
+    legacyOpeningFloat: null,
     previous: {
       available: Boolean(previous),
       accountId: previous?.id ?? null,
@@ -157,6 +165,31 @@ export async function getStartOfDayStatus(
   if (!account) return base;
 
   const closed = account.status !== "draft";
+  // A legacy draft was created before Start Business Day. Its data is kept,
+  // but no new transaction can use it until the agent confirms the actual
+  // opening balances. A submitted legacy day stays closed and is not reopened.
+  if (!closed && account.startOfDayConfirmedAt === null) {
+    const ownDraft = account.workerId === ctx.userId;
+    return {
+      ...base,
+      state: "not_started",
+      accountId: account.id,
+      accountStatus: account.status,
+      openingCash: null,
+      openingMomoFloat: null,
+      confirmedAt: null,
+      canStart: active && ownDraft,
+      blockedReason: !active
+        ? "This location is not active. Ask your administrator."
+        : !ownDraft
+          ? "Another agent already opened this day for your location."
+          : null,
+      legacyDraft: true,
+      legacyOpeningCash: money(account.openingCash),
+      legacyOpeningFloat: money(account.openingMomoFloat),
+    };
+  }
+
   return {
     ...base,
     state: closed ? "closed" : "open",
@@ -207,6 +240,7 @@ export async function startBusinessDay(
   if (user.location.status !== "active") {
     return { success: false, error: "This location is not active. Ask your administrator." };
   }
+  const locationId = user.locationId;
 
   const businessDate = input.businessDate?.trim() || ghanaBusinessDate();
   const dateObj = parseBusinessDate(businessDate);
@@ -235,18 +269,34 @@ export async function startBusinessDay(
   const existing = await db.dailyAccount.findFirst({
     where: {
       tenantId: ctx.tenantId,
-      locationId: user.locationId,
+      locationId,
       businessDate: dateObj,
     },
-    select: { id: true, workerId: true, status: true, openingCash: true, openingMomoFloat: true },
+    select: {
+      id: true,
+      workerId: true,
+      status: true,
+      openingCash: true,
+      openingMomoFloat: true,
+      startOfDayConfirmedAt: true,
+    },
   });
-  if (existing) {
+
+  const isConfirmableLegacy =
+    existing !== null &&
+    existing.status === "draft" &&
+    existing.startOfDayConfirmedAt === null &&
+    existing.workerId === ctx.userId;
+
+  if (existing && !isConfirmableLegacy) {
     return {
       success: false,
       error:
-        existing.workerId === ctx.userId
-          ? "Business day already started. Open it from the dashboard."
-          : "Another agent already opened this day for your location.",
+        existing.status !== "draft"
+          ? "This business day is already submitted."
+          : existing.workerId === ctx.userId
+            ? "Business day already started. Open it from the dashboard."
+            : "Another agent already opened this day for your location.",
       data: {
         accountId: existing.id,
         businessDate,
@@ -257,9 +307,11 @@ export async function startBusinessDay(
     };
   }
 
+  const legacyExisting = isConfirmableLegacy ? existing : null;
+
   const previous = await findPreviousSubmittedClose({
     tenantId: ctx.tenantId,
-    locationId: user.locationId,
+    locationId,
     businessDate: dateObj,
   });
   const prevCash = previous ? money(previous.closingCash) : null;
@@ -288,13 +340,85 @@ export async function startBusinessDay(
   const floatDifference = prevFloat === null ? null : money(openingMomoFloat - prevFloat);
   const combinedReason = combineOpeningReasons(cashCheck.text, floatCheck.text);
   const confirmedAt = new Date();
+  const openingBalanceSource =
+    previous && !cashMaterial && !floatMaterial ? "carried" : "manual_adjusted";
+  const carriedFromAccountId =
+    previous && !cashMaterial && !floatMaterial ? previous.id : null;
 
   try {
     const created = await db.$transaction(async (tx) => {
+      if (legacyExisting) {
+        // Confirm the existing legacy draft without discarding its data. The
+        // original draft opening values are kept in legacyOpening*. Only the
+        // opening confirmation fields and confirmed actual balances change.
+        const updated = await tx.dailyAccount.updateMany({
+          where: {
+            id: legacyExisting.id,
+            tenantId: ctx.tenantId,
+            locationId,
+            workerId: ctx.userId,
+            status: "draft",
+            startOfDayConfirmedAt: null,
+          },
+          data: {
+            openingCash,
+            openingMomoFloat,
+            openingBalanceSource,
+            carriedFromAccountId,
+            openingCashPrevious: prevCash,
+            openingFloatPrevious: prevFloat,
+            openingCashDifference: cashDifference,
+            openingFloatDifference: floatDifference,
+            openingCashReasonCode: cashMaterial ? (input.cashReasonCode ?? null) : null,
+            openingFloatReasonCode: floatMaterial ? (input.floatReasonCode ?? null) : null,
+            openingCashReason: cashCheck.text,
+            openingFloatReason: floatCheck.text,
+            ...(combinedReason ? { openingAdjustmentReason: combinedReason } : {}),
+            startOfDayConfirmedAt: confirmedAt,
+            startOfDayConfirmedBy: ctx.userId,
+            startOfDaySource: "legacy_draft_confirmation",
+            legacyOpeningCash: legacyExisting.openingCash,
+            legacyOpeningMomoFloat: legacyExisting.openingMomoFloat,
+          },
+        });
+        if (updated.count !== 1) throw new Error("START_OF_DAY_CONFLICT");
+
+        await createAuditLogTx(tx, {
+          userId: ctx.userId,
+          tenantId: ctx.tenantId,
+          branchId: user.locationId,
+          action: "daily_account.start_of_day_confirmed",
+          entityType: "dailyAccount",
+          entityId: legacyExisting.id,
+          details: {
+            businessDate,
+            legacyDraft: true,
+            originalOpeningCash: money(legacyExisting.openingCash),
+            originalOpeningFloat: money(legacyExisting.openingMomoFloat),
+            previousAccountId: previous?.id ?? null,
+            previousBusinessDate: previous?.businessDate.toISOString().slice(0, 10) ?? null,
+            previousCash: prevCash,
+            previousFloat: prevFloat,
+            openingCash,
+            openingMomoFloat,
+            cashDifference,
+            floatDifference,
+            cashReasonCode: cashMaterial ? input.cashReasonCode ?? null : null,
+            floatReasonCode: floatMaterial ? input.floatReasonCode ?? null : null,
+            cashReason: cashCheck.text,
+            floatReason: floatCheck.text,
+            confirmedAt: confirmedAt.toISOString(),
+            confirmedBy: ctx.userId,
+            lateEntry: isLateEntry({ businessDate: dateObj, createdAt: confirmedAt }),
+          },
+        });
+        return { id: legacyExisting.id, businessDate: dateObj, legacy: true };
+      }
+
       const account = await tx.dailyAccount.create({
         data: {
           tenantId: ctx.tenantId,
-          locationId: user.locationId!,
+          locationId,
           workerId: ctx.userId,
           businessDate: dateObj,
           status: "draft",
@@ -302,9 +426,8 @@ export async function startBusinessDay(
           ledgerCutoverAt: confirmedAt,
           openingCash,
           openingMomoFloat,
-          openingBalanceSource:
-            previous && !cashMaterial && !floatMaterial ? "carried" : "manual_adjusted",
-          carriedFromAccountId: previous && !cashMaterial && !floatMaterial ? previous.id : null,
+          openingBalanceSource,
+          carriedFromAccountId,
           openingCashPrevious: prevCash,
           openingFloatPrevious: prevFloat,
           openingCashDifference: cashDifference,
@@ -316,6 +439,7 @@ export async function startBusinessDay(
           openingAdjustmentReason: combinedReason,
           startOfDayConfirmedAt: confirmedAt,
           startOfDayConfirmedBy: ctx.userId,
+          startOfDaySource: "start_of_day",
         },
         select: { id: true, businessDate: true },
       });
@@ -339,6 +463,8 @@ export async function startBusinessDay(
           floatDifference,
           cashReasonCode: cashMaterial ? input.cashReasonCode ?? null : null,
           floatReasonCode: floatMaterial ? input.floatReasonCode ?? null : null,
+          cashReason: cashCheck.text,
+          floatReason: floatCheck.text,
           confirmedAt: confirmedAt.toISOString(),
           confirmedBy: ctx.userId,
           lateEntry: isLateEntry({ businessDate: dateObj, createdAt: confirmedAt }),
@@ -356,14 +482,12 @@ export async function startBusinessDay(
           businessDate,
           origin: "start_of_day",
           ledgerMode: "ledger",
-          openingBalanceSource:
-            previous && !cashMaterial && !floatMaterial ? "carried" : "manual_adjusted",
-          carriedFromAccountId:
-            previous && !cashMaterial && !floatMaterial ? previous.id : null,
+          openingBalanceSource,
+          carriedFromAccountId,
           lateEntry: isLateEntry({ businessDate: dateObj, createdAt: confirmedAt }),
         },
       });
-      return account;
+      return { id: account.id, businessDate: account.businessDate, legacy: false };
     });
 
     revalidatePath("/worker/dashboard");
@@ -379,6 +503,9 @@ export async function startBusinessDay(
       },
     };
   } catch (error) {
+    if (error instanceof Error && error.message === "START_OF_DAY_CONFLICT") {
+      return { success: false, error: "Business day already started. Open it from the dashboard." };
+    }
     if (
       typeof error === "object" &&
       error !== null &&
@@ -387,8 +514,13 @@ export async function startBusinessDay(
     ) {
       // A concurrent request won the unique (location, businessDate) race.
       const raced = await db.dailyAccount.findFirst({
-        where: { tenantId: ctx.tenantId, locationId: user.locationId, businessDate: dateObj },
-        select: { id: true, openingCash: true, openingMomoFloat: true },
+        where: { tenantId: ctx.tenantId, locationId, businessDate: dateObj },
+        select: {
+          id: true,
+          openingCash: true,
+          openingMomoFloat: true,
+          startOfDayConfirmedAt: true,
+        },
       });
       return {
         success: false,

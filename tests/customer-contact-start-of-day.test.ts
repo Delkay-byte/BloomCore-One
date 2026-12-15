@@ -39,7 +39,7 @@ import {
   getMyTransactionDetail,
   type AgentTransactionDetail,
 } from "@/lib/actions/transaction-history.actions";
-import { reverseMomoTransaction } from "@/lib/actions/momo-ledger.actions";
+import { recordMomoTransaction, reverseMomoTransaction } from "@/lib/actions/momo-ledger.actions";
 import { saveDailyAccount, submitDailyAccount } from "@/lib/actions/daily-account.actions";
 import { ghanaBusinessDate } from "@/lib/momo-daily-reporting";
 
@@ -227,15 +227,172 @@ describe("Start Business Day", () => {
     expect(account.openingFloatReason).toBeNull();
   });
 
-  it("prevents duplicate opening records", async () => {
-    const { worker } = await fixture();
+  it("requires a reason for every non-zero difference, per pocket", async () => {
+    const { tenant, location, worker } = await fixture();
+    const yesterday = new Date(new Date(`${ghanaBusinessDate()}T00:00:00.000Z`).getTime() - 86400000);
+    await prisma.dailyAccount.create({
+      data: {
+        tenantId: tenant.id,
+        locationId: location.id,
+        workerId: worker.id,
+        businessDate: yesterday,
+        status: "submitted",
+        submittedAt: new Date(),
+        closingCash: 100,
+        closingMomoFloat: 50,
+      },
+    });
+    await setWorkerSession(worker);
+
+    // Even a small difference (50 pesewas) needs a reason.
+    const smallCash = await start({ openingCash: 99.5, openingMomoFloat: 50 });
+    expect(smallCash.success).toBe(false);
+    expect(smallCash.error).toMatch(/physical cash/i);
+
+    const smallFloat = await start({ openingCash: 100, openingMomoFloat: 49.5 });
+    expect(smallFloat.success).toBe(false);
+    expect(smallFloat.error).toMatch(/E-cash/i);
+
+    const both = await start({
+      openingCash: 99.5,
+      openingMomoFloat: 49.5,
+      cashReasonCode: "removed_for_business",
+      floatReasonCode: "funds_added_before_opening",
+    });
+    expect(both.success).toBe(true);
+    const account = await prisma.dailyAccount.findUniqueOrThrow({
+      where: { id: both.data!.accountId },
+    });
+    expect(Number(account.openingCashDifference)).toBe(-0.5);
+    expect(Number(account.openingFloatDifference)).toBe(-0.5);
+    expect(account.openingCashReasonCode).toBe("removed_for_business");
+    expect(account.openingFloatReasonCode).toBe("funds_added_before_opening");
+  });
+
+  it("prevents duplicate opening records including another agent on the same day", async () => {
+    const { tenant, location, worker } = await fixture();
     await setWorkerSession(worker);
     const first = await start();
     expect(first.success).toBe(true);
     const second = await start({ openingCash: 999 });
     expect(second.success).toBe(false);
     expect(second.error).toMatch(/already started/i);
+
+    const colleague = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `opening-colleague-${Date.now()}@test.invalid`,
+        fullName: "Colleague",
+        role: "worker",
+        status: "active",
+        passwordHash: await bcrypt.hash("Test1234!", 4),
+        momoEnabled: true,
+        locationId: location.id,
+      },
+    });
+    await setWorkerSession(colleague);
+    const otherAgent = await start({ openingCash: 10 });
+    expect(otherAgent.success).toBe(false);
+    expect(otherAgent.error).toMatch(/another agent/i);
     expect(await prisma.dailyAccount.count()).toBe(1);
+  });
+
+  it("requires a legacy draft to confirm actual opening balances before any new transaction", async () => {
+    const { tenant, location, worker } = await fixture();
+    const yesterday = new Date(new Date(`${ghanaBusinessDate()}T00:00:00.000Z`).getTime() - 86400000);
+    await prisma.dailyAccount.create({
+      data: {
+        tenantId: tenant.id,
+        locationId: location.id,
+        workerId: worker.id,
+        businessDate: yesterday,
+        status: "submitted",
+        submittedAt: new Date(),
+        closingCash: 25,
+        closingMomoFloat: 10,
+      },
+    });
+    const today = new Date(`${ghanaBusinessDate()}T00:00:00.000Z`);
+    const legacy = await prisma.dailyAccount.create({
+      data: {
+        tenantId: tenant.id,
+        locationId: location.id,
+        workerId: worker.id,
+        businessDate: today,
+        status: "draft",
+        ledgerMode: "ledger",
+        openingCash: 20,
+        openingMomoFloat: 10,
+        totalCashIn: 77,
+      },
+    });
+    await setWorkerSession(worker);
+
+    const status = await getStartOfDayStatus();
+    expect(status?.legacyDraft).toBe(true);
+    expect(status?.state).toBe("not_started");
+    expect(status?.canStart).toBe(true);
+    expect(status?.legacyOpeningCash).toBe(20);
+    expect(status?.legacyOpeningFloat).toBe(10);
+    const quickDay = await getQuickTransactionDay();
+    expect(quickDay?.canRecord).toBe(false);
+    expect(quickDay?.needsStartOfDay).toBe(true);
+
+    // Direct ledger writer must also refuse before confirmation.
+    const direct = await recordMomoTransaction(legacy.id, {
+      type: "cash_in",
+      network: "mtn",
+      amount: 10,
+      occurredAt: new Date().toISOString(),
+      reference: `LEGACY-DIRECT-${Date.now()}`,
+      idempotencyKey: key(),
+    });
+    expect(direct.success).toBe(false);
+    expect(direct.error).toMatch(/confirm the opening/i);
+
+    const blocked = await recordQuickTransaction(input());
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toMatch(/confirm your opening/i);
+
+    // Another agent cannot confirm the draft or open this day.
+    const colleague = await prisma.user.create({
+      data: {
+        tenantId: tenant.id,
+        email: `legacy-colleague-${Date.now()}@test.invalid`,
+        fullName: "Colleague",
+        role: "worker",
+        status: "active",
+        passwordHash: await bcrypt.hash("Test1234!", 4),
+        momoEnabled: true,
+        locationId: location.id,
+      },
+    });
+    await setWorkerSession(colleague);
+    expect((await getStartOfDayStatus())?.canStart).toBe(false);
+    expect((await start({ openingCash: 20, openingMomoFloat: 10 })).success).toBe(false);
+
+    await setWorkerSession(worker);
+    const confirmed = await start({
+      openingCash: 20,
+      openingMomoFloat: 10,
+      cashReasonCode: "removed_for_business",
+    });
+    expect(confirmed.success).toBe(true);
+    const stored = await prisma.dailyAccount.findUniqueOrThrow({ where: { id: legacy.id } });
+    expect(Number(stored.openingCash)).toBe(20);
+    expect(Number(stored.openingMomoFloat)).toBe(10);
+    expect(Number(stored.legacyOpeningCash)).toBe(20);
+    expect(Number(stored.legacyOpeningMomoFloat)).toBe(10);
+    expect(Number(stored.openingCashPrevious)).toBe(25);
+    expect(Number(stored.openingCashDifference)).toBe(-5);
+    expect(stored.startOfDaySource).toBe("legacy_draft_confirmation");
+    expect(stored.startOfDayConfirmedAt).not.toBeNull();
+    expect(Number(stored.totalCashIn)).toBe(77);
+
+    // The same preserved draft now accepts a Quick Transaction.
+    const saved = await recordQuickTransaction(input());
+    expect(saved.success).toBe(true);
+    expect(saved.data!.accountId).toBe(legacy.id);
   });
 
   it("blocks Quick Transaction until the day is open, then allows phone and commission", async () => {

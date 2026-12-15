@@ -175,6 +175,13 @@ model DailyAccount {
   manualCashOut       Decimal @default(0)
   manualAirtimeSale   Decimal @default(0)
   additionalCommission Decimal @default(0)
+  // Legacy draft confirmation. When a draft created before Start Business Day
+  // exists, its original opening values are preserved here and the confirmed
+  // actual values are stored in openingCash/openingMomoFloat. `startOfDaySource`
+  // records whether the confirmation opened a new day or confirmed a legacy draft.
+  legacyOpeningCash        Decimal?
+  legacyOpeningMomoFloat   Decimal?
+  startOfDaySource         String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

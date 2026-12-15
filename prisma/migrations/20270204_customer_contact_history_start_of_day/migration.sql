@@ -21,7 +21,10 @@ ALTER TABLE "DailyAccount"
     ADD COLUMN "manualCashIn" DECIMAL(65,30) NOT NULL DEFAULT 0,
     ADD COLUMN "manualCashOut" DECIMAL(65,30) NOT NULL DEFAULT 0,
     ADD COLUMN "manualAirtimeSale" DECIMAL(65,30) NOT NULL DEFAULT 0,
-    ADD COLUMN "additionalCommission" DECIMAL(65,30) NOT NULL DEFAULT 0;
+    ADD COLUMN "additionalCommission" DECIMAL(65,30) NOT NULL DEFAULT 0,
+    ADD COLUMN "legacyOpeningCash" DECIMAL(65,30),
+    ADD COLUMN "legacyOpeningMomoFloat" DECIMAL(65,30),
+    ADD COLUMN "startOfDaySource" TEXT;
 
 -- AlterTable
 ALTER TABLE "MomoTransaction"

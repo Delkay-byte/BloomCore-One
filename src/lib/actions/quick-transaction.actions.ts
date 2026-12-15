@@ -52,9 +52,9 @@ export interface QuickTransactionDay {
   accountId: string | null;
   accountStatus: string | null;
   ledgerMode: string | null;
-  /** True when a business day record exists for today. */
+  /** True when today's business day has been confirmed open. */
   started: boolean;
-  /** True when the agent must complete Start Business Day first. */
+  /** True when the agent must complete or confirm Start Business Day first. */
   needsStartOfDay: boolean;
   canRecord: boolean;
   blockedReason: string | null;
@@ -102,10 +102,17 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
       locationId: user.locationId,
       businessDate: dateObj,
     },
-    select: { id: true, workerId: true, status: true, ledgerMode: true },
+    select: {
+      id: true,
+      workerId: true,
+      status: true,
+      ledgerMode: true,
+      startOfDayConfirmedAt: true,
+    },
   });
 
   const active = user.location.status === "active";
+  const confirmed = Boolean(account?.startOfDayConfirmedAt);
   const base: QuickTransactionDay = {
     businessDate,
     locationName: user.location.name,
@@ -113,14 +120,16 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
     accountId: null,
     accountStatus: null,
     ledgerMode: null,
-    started: Boolean(account),
-    needsStartOfDay: !account,
+    started: confirmed,
+    needsStartOfDay: !confirmed,
     canRecord: false,
     blockedReason: !active
       ? "This location is not active. Ask your administrator to activate it."
       : !account
         ? "Start your business day first. Record your opening physical cash and E-cash, then record customer transactions."
-        : null,
+        : !account.startOfDayConfirmedAt
+          ? "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions."
+          : null,
     summary: null,
     recent: [],
   };
@@ -147,6 +156,19 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
       canRecord: false,
       blockedReason:
         "Today's report has already been submitted. Ask your administrator to correct it if something is missing.",
+    };
+  }
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      ...base,
+      accountId: account.id,
+      accountStatus: account.status,
+      ledgerMode: account.ledgerMode,
+      started: false,
+      needsStartOfDay: true,
+      canRecord: false,
+      blockedReason:
+        "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions.",
     };
   }
 
@@ -252,7 +274,13 @@ export async function recordQuickTransaction(
 
   let account = await db.dailyAccount.findFirst({
     where: { tenantId: ctx.tenantId, locationId, businessDate: dateObj },
-    select: { id: true, workerId: true, status: true, ledgerMode: true },
+    select: {
+      id: true,
+      workerId: true,
+      status: true,
+      ledgerMode: true,
+      startOfDayConfirmedAt: true,
+    },
   });
 
   if (!account) {
@@ -274,6 +302,13 @@ export async function recordQuickTransaction(
       success: false,
       error:
         "Today's report is already submitted. Ask your administrator to correct it instead of adding a transaction.",
+    };
+  }
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      success: false,
+      error:
+        "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions.",
     };
   }
   if (account.ledgerMode !== "ledger") {

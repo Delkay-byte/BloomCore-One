@@ -112,15 +112,20 @@ export default function QuickTransactionSummary({
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             {summary && summary.entryCount > 0
-              ? "These are added to today's report automatically. You only count the closing cash and E-cash below."
-              : "No customer transactions were recorded today. You can still complete this report with your daily totals."}
+              ? draft
+                ? "These are added to today's report automatically. You only count the closing cash and E-cash below."
+                : "Individual transactions recorded for this submitted day. Manual totals entered at End-of-Day are included in the report below."
+              : draft
+                ? "No customer transactions were recorded today. You can still complete this report with your daily totals."
+                : "No individual customer transactions were recorded for this day. The report below shows the totals entered at End-of-Day."}
           </p>
         </div>
         <Link
-          href="/worker/dashboard"
+          href={draft ? "/worker/dashboard" : "/worker/transactions"}
           className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-900"
         >
-          Record on dashboard <ArrowRight size={14} aria-hidden />
+          {draft ? "Record on dashboard" : "Open transaction history"}{" "}
+          <ArrowRight size={14} aria-hidden />
         </Link>
       </div>
 
@@ -181,8 +186,9 @@ export default function QuickTransactionSummary({
           </dl>
 
           <p className="mt-2 text-xs text-slate-500">
-            Amounts above are from individual transactions. Enter any remaining totals and additional
-            commission in End-of-Day below.
+            {draft
+              ? "Amounts above are from individual transactions. Enter any remaining totals and additional commission in End-of-Day below."
+              : "Amounts above are from individual transactions. The totals below include any remaining manual entries entered at End-of-Day, each counted once."}
           </p>
 
           <ul className="mt-3 divide-y divide-slate-100">
@@ -284,7 +290,9 @@ export default function QuickTransactionSummary({
       {(!summary || summary.entryCount === 0) && (
         <p className="mt-3 flex items-center gap-2 rounded-xl border border-dashed border-slate-200 px-3 py-3 text-sm text-slate-500">
           <Receipt size={16} aria-hidden />
-          Nothing recorded yet. That is fine — enter your daily totals below.
+          {draft
+            ? "Nothing recorded yet. That is fine — enter your daily totals below."
+            : "No individual customer transactions were recorded for this day. The report below shows the totals entered at End-of-Day."}
         </p>
       )}
     </section>

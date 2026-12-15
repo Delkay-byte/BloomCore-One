@@ -162,6 +162,16 @@ async function ledgerAccount(workerId: string, locationId: string, date: string)
   const accountId = (created.data as { id: string }).id;
   const enabled = await enableLedgerMode(accountId);
   expect(enabled.success).toBe(true);
+  // Ledger behaviour tests use a day whose Start-of-Day confirmation is
+  // already recorded. Start-of-Day enforcement has its own acceptance tests.
+  await prisma.dailyAccount.update({
+    where: { id: accountId },
+    data: {
+      startOfDayConfirmedAt: new Date(),
+      startOfDayConfirmedBy: workerId,
+      startOfDaySource: "start_of_day",
+    },
+  });
   return accountId;
 }
 

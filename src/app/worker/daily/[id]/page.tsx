@@ -678,6 +678,13 @@ export default function DailyAccountFormPage() {
       ? Math.max(0, netIncrease - profitRetained)
       : 0;
     const savedShortage = stored.status === "shortage";
+    const additionalDailyCommission = Number(account.additionalCommission ?? 0);
+    const transactionCommission = Math.max(
+      0,
+      Number(account.commission) - additionalDailyCommission
+    );
+    const totalCashIn = Number(account.totalCashIn ?? 0);
+    const totalCashOut = Number(account.totalCashOut ?? 0);
     return (
       <div className="space-y-4">
         <button
@@ -742,20 +749,26 @@ export default function DailyAccountFormPage() {
           <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-7">
             <SummaryTile label="Total Physical Cash at close" amount={Number(account.closingCash)} icon={<Banknote />} />
             <SummaryTile label="Total E-cash at close" amount={Number(account.closingMomoFloat)} icon={<Smartphone />} />
+            <SummaryTile label="Total Cash In (recorded + manual)" amount={totalCashIn} icon={<Receipt />} />
+            <SummaryTile label="Total Cash Out (recorded + manual)" amount={totalCashOut} icon={<Receipt />} />
             <SummaryTile label="Debts collected" amount={Number(account.debtsCollected)} icon={<Wallet />} />
-            <SummaryTile label="Commission" amount={Number(account.commission)} icon={<Receipt />} />
-            <SummaryTile label="Expenses" amount={Number(account.totalExpenses)} icon={<Receipt />} />
             <SummaryTile
-              label="Airtime Sold (operational record)"
+              label="Airtime Sold (recorded + manual, operational record)"
               amount={Number(account.totalAirtimeSold)}
               icon={<Smartphone />}
             />
+            <SummaryTile label="Transaction commission" amount={transactionCommission} icon={<Receipt />} />
+            <SummaryTile label="Additional daily commission" amount={additionalDailyCommission} icon={<Receipt />} />
+            <SummaryTile label="Total Commission" amount={Number(account.commission)} icon={<Receipt />} />
+            <SummaryTile label="Expenses" amount={Number(account.totalExpenses)} icon={<Receipt />} />
             <SummaryTile label="Net accountability increase" amount={netIncrease} icon={<Receipt />} />
             <SummaryTile label="Actual closing accountability" amount={actualClosing} icon={<Landmark />} />
           </div>
           <p className="mx-5 -mt-1 mb-4 text-xs text-slate-500 sm:mx-7 sm:mb-5">
-            Airtime Sold moves money from E-cash to physical cash. It is shown for
-            accountability but never changes the expected closing total.
+            Total Cash In and Total Cash Out add recorded Quick Transactions and any remaining
+            manual totals entered at End-of-Day, each counted once. Airtime Sold moves money
+            from E-cash to physical cash. It is shown for accountability but never changes the
+            expected closing total or counts as commission.
           </p>
           <div className="mx-5 mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:mx-7 sm:mb-7">
             <div className="flex items-center justify-between gap-3">
