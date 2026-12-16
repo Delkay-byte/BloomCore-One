@@ -771,17 +771,28 @@ self.addEventListener("fetch", (event) => {
       // URL-based same-origin request rather than failing the navigation.
       let forwarded;
       let cloneOk = true;
-      try {
-        forwarded = new Request(event.request, { headers });
-      } catch {
+      if (event.request.mode === "navigate") {
         cloneOk = false;
         forwarded = new Request(event.request.url, {
-          method: "GET",
+          method: event.request.method,
           headers,
           credentials: "same-origin",
-          redirect: "follow",
+          redirect: "manual",
           cache: "no-store",
         });
+      } else {
+        try {
+          forwarded = new Request(event.request, { headers });
+        } catch {
+          cloneOk = false;
+          forwarded = new Request(event.request.url, {
+            method: "GET",
+            headers,
+            credentials: "same-origin",
+            redirect: "follow",
+            cache: "no-store",
+          });
+        }
       }
       if (event.request.mode === "navigate" || event.request.headers.get("x-maacash-offline-warm") === "1") {
         diag({
@@ -851,7 +862,15 @@ self.addEventListener("fetch", (event) => {
                 );
                 retryHeaders.set(REQUEST_ID_HEADER, crypto.randomUUID());
                 response = await fetch(
-                  new Request(event.request, { headers: retryHeaders })
+                  event.request.mode === "navigate"
+                    ? new Request(event.request.url, {
+                        method: event.request.method,
+                        headers: retryHeaders,
+                        credentials: "same-origin",
+                        redirect: "manual",
+                        cache: "no-store",
+                      })
+                    : new Request(event.request, { headers: retryHeaders })
                 );
               } catch {
                 // Fall back to the redirect the page can explain.
