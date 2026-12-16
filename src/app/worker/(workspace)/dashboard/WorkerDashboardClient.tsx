@@ -16,6 +16,7 @@ import CediAmount from "@/components/CediAmount";
 import OfflineMomoCapture from "@/components/OfflineMomoCapture";
 import DailyReportingTimeline from "@/components/momo/DailyReportingTimeline";
 import QuickTransactionPanel from "@/components/momo/QuickTransactionPanel";
+import StartOfDayCard from "@/components/momo/StartOfDayCard";
 
 import Notice from "@/components/ui/Notice";
 import { useRedirectHandler } from "@/hooks/useRedirectHandler";
@@ -63,6 +64,7 @@ export default function WorkerDashboardClient({
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [dayVersion, setDayVersion] = useState(0);
   const [quote] = useState(() => getDailyQuote("momo"));
   // The server validates the date again; this only drives the form.
   const today = ghanaBusinessDate();
@@ -127,9 +129,24 @@ export default function WorkerDashboardClient({
         </Notice>
       )}
 
-      {/* Individual customer transactions. Deliberately above, and visually
-          separate from, the end-of-day report below. */}
-      <QuickTransactionPanel />
+      {/* 1 · Start the business day. Quick Transaction and End-of-Day come after. */}
+      <StartOfDayCard onStarted={() => setDayVersion((value) => value + 1)} />
+
+      {/* 2 · Individual customer transactions. Optional: an agent can skip this
+          and enter remaining totals at End-of-Day. */}
+      <QuickTransactionPanel refreshKey={dayVersion} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+        <span className="text-slate-600">
+          Need to check an earlier customer transaction?
+        </span>
+        <Link
+          href="/worker/transactions"
+          className="inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-900"
+        >
+          Open Transaction History <ArrowRight size={14} aria-hidden />
+        </Link>
+      </div>
 
       <section className="rounded-2xl border border-emerald-100 bg-white p-6 shadow-sm">
         <div className="flex items-start justify-between gap-4">

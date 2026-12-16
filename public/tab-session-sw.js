@@ -26,7 +26,7 @@ const ASSERTION_HEADER = "x-bloomcore-tab-assertion";
 const CLIENT_HEADER = "x-bloomcore-tab-client";
 const PATH_HEADER = "x-bloomcore-tab-path";
 const REQUEST_ID_HEADER = "x-bloomcore-tab-request-id";
-const VERSION = "3";
+const VERSION = "4";
 const DB_NAME = "bloomcore-tab-sessions";
 const DB_VERSION = 2;
 const STORE = "credentials";
@@ -35,6 +35,61 @@ const ASSERTION_REFRESH_MARGIN_SECONDS = 25;
 // Must match TAB_ASSERTION_POLICY in src/lib/security/tab-assertion.ts.
 // An assertion minted under an older policy is transparently re-minted.
 const ASSERTION_POLICY = 2;
+
+// Proofs and assertions are checked against server time. A device whose clock
+// is behind the server would otherwise fail every proof at once, which looks
+// like a sudden logout on refresh or after a completed action. Calibrate to
+// the public health response Date header and sign/expire with server time.
+const CLOCK_HEALTH_URL = "/api/health";
+const CLOCK_SYNC_INTERVAL_MS = 60 * 1000;
+const CLOCK_SYNC_TIMEOUT_MS = 3000;
+let serverClockOffsetMs = 0;
+let clockSyncedAt = 0;
+let clockSyncPromise = null;
+
+async function syncServerClock(force = false) {
+  const localNow = Date.now();
+  if (!force && clockSyncedAt && localNow - clockSyncedAt < CLOCK_SYNC_INTERVAL_MS) {
+    return serverClockOffsetMs;
+  }
+  if (clockSyncPromise) return clockSyncPromise;
+  clockSyncPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), CLOCK_SYNC_TIMEOUT_MS);
+      const startedAt = Date.now();
+      let response;
+      try {
+        response = await fetch(CLOCK_HEALTH_URL, {
+          method: "GET",
+          cache: "no-store",
+          credentials: "omit",
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const serverMs = Date.parse(response.headers.get("date") || "");
+      if (Number.isFinite(serverMs)) {
+        const receivedAt = Date.now();
+        const clientAtResponse = Math.round((startedAt + receivedAt) / 2);
+        // HTTP Date has one-second resolution; use the middle of that second.
+        serverClockOffsetMs = serverMs + 500 - clientAtResponse;
+        clockSyncedAt = receivedAt;
+      }
+    } catch {
+      // Keep the previous estimate (or local time) if the probe fails.
+    } finally {
+      clockSyncPromise = null;
+    }
+    return serverClockOffsetMs;
+  })();
+  return clockSyncPromise;
+}
+
+function serverNowSeconds() {
+  return Math.floor((Date.now() + serverClockOffsetMs) / 1000);
+}
 
 // Offline application shell cache. It is namespaced by a non-secret local scope
 // (tenant:user) so one account's cached page is never served to another.
@@ -164,7 +219,8 @@ async function mappingFor(clientId, resultingClientId) {
 }
 
 async function signedProof(mapping, method, path) {
-  const ts = Math.floor(Date.now() / 1000);
+  await syncServerClock(false);
+  const ts = serverNowSeconds();
   const nonce = crypto.randomUUID();
   const canonical = [
     "v1",
@@ -215,7 +271,7 @@ async function refreshAssertion(mapping) {
     const ttl = Number(data.assertionExpiresIn);
     const lifetime = Number.isFinite(ttl) && ttl > 0 ? ttl : 90;
     mapping.assertionExp =
-      Math.floor(Date.now() / 1000) + Math.max(5, lifetime - 5);
+      serverNowSeconds() + Math.max(5, lifetime - 5);
     return data.assertion;
   } catch {
     return null;
@@ -243,7 +299,8 @@ function assertionPolicyCurrent(assertion) {
  * so the session survives a policy change without a login.
  */
 async function ensureAssertion(mapping) {
-  const now = Math.floor(Date.now() / 1000);
+  await syncServerClock(false);
+  const now = serverNowSeconds();
   if (
     mapping.assertion &&
     Number(mapping.assertionExp || 0) > now + ASSERTION_REFRESH_MARGIN_SECONDS &&
@@ -269,6 +326,7 @@ function staleAssertionRedirect(response) {
 }
 
 async function bootstrap(sourceId, token) {
+  await syncServerClock(true);
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
     false,
@@ -301,7 +359,7 @@ async function bootstrap(sourceId, token) {
     module: data.module,
     assertion: data.assertion,
     assertionExp:
-      Math.floor(Date.now() / 1000) +
+      serverNowSeconds() +
       Math.max(5, (Number(data.assertionExpiresIn) > 0 ? Number(data.assertionExpiresIn) : 90) - 5),
     savedAt: Date.now(),
   };
@@ -685,18 +743,27 @@ self.addEventListener("fetch", (event) => {
       // A stricter engine can reject that constructor; fall back to a
       // URL-based same-origin request rather than failing the navigation.
       let forwarded;
-      try {
-        forwarded = new Request(event.request, { headers });
-      } catch {
+      if (event.request.mode === "navigate") {
         forwarded = new Request(event.request.url, {
-          method: "GET",
+          method: event.request.method,
           headers,
           credentials: "same-origin",
-          redirect: "follow",
+          redirect: "manual",
           cache: "no-store",
         });
+      } else {
+        try {
+          forwarded = new Request(event.request, { headers });
+        } catch {
+          forwarded = new Request(event.request.url, {
+            method: "GET",
+            headers,
+            credentials: "same-origin",
+            redirect: "follow",
+            cache: "no-store",
+          });
+        }
       }
-
       if (event.request.method !== "GET") return fetch(forwarded);
 
       // A page fetch issued by prepareOfflineAccess() is not `mode: navigate`.
@@ -755,7 +822,15 @@ self.addEventListener("fetch", (event) => {
                 );
                 retryHeaders.set(REQUEST_ID_HEADER, crypto.randomUUID());
                 response = await fetch(
-                  new Request(event.request, { headers: retryHeaders })
+                  event.request.mode === "navigate"
+                    ? new Request(event.request.url, {
+                        method: event.request.method,
+                        headers: retryHeaders,
+                        credentials: "same-origin",
+                        redirect: "manual",
+                        cache: "no-store",
+                      })
+                    : new Request(event.request, { headers: retryHeaders })
                 );
               } catch {
                 // Fall back to the redirect the page can explain.

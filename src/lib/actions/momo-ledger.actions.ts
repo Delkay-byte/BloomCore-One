@@ -20,6 +20,7 @@ import {
   type OpeningCarryForward,
 } from "@/lib/momo-ledger";
 import { resolveOpeningCarryForward } from "@/lib/momo-ledger-service";
+import { normalizeGhanaPhone } from "@/lib/customer-phone";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Prisma } from "@prisma/client";
@@ -112,6 +113,8 @@ export interface LedgerEntryView {
   correctsTransactionId: string | null;
   correctionReason: string | null;
   note: string | null;
+  customerPhone: string | null;
+  customerPhoneRaw: string | null;
   recordedById: string;
   recordedByName: string | null;
   createdAt: string;
@@ -156,6 +159,8 @@ function entryView(row: {
   correctsTransactionId: string | null;
   correctionReason: string | null;
   note: string | null;
+  customerPhone?: string | null;
+  customerPhoneRaw?: string | null;
   recordedById: string;
   createdAt: Date;
   location?: { name: string; code: string } | null;
@@ -199,6 +204,8 @@ function entryView(row: {
     correctsTransactionId: row.correctsTransactionId,
     correctionReason: row.correctionReason,
     note: row.note,
+    customerPhone: row.customerPhone ?? null,
+    customerPhoneRaw: row.customerPhoneRaw ?? null,
     recordedById: row.recordedById,
     recordedByName: row.worker?.fullName ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -223,12 +230,25 @@ export async function recordMomoTransaction(
     reference: string;
     externalReference?: string | null;
     note?: string;
+    customerPhone?: string | null;
     supportingEvidence?: string;
     idempotencyKey: string;
   }
 ): Promise<LedgerActionResponse> {
   const ctx = await requireLedgerActor();
   if (!accountId) return { success: false, error: "Select a daily account." };
+
+  // Customer phone is optional at the generic ledger-writer level (day figures
+  // and historical callers have none). Quick Transaction requires it before
+  // calling this writer. When supplied it must normalize cleanly.
+  let customerPhone: string | null = null;
+  let customerPhoneRaw: string | null = null;
+  if (input.customerPhone != null && String(input.customerPhone).trim() !== "") {
+    const phone = normalizeGhanaPhone(input.customerPhone);
+    if (!phone.ok) return { success: false, error: phone.error };
+    customerPhone = phone.phone;
+    customerPhoneRaw = phone.raw;
+  }
 
   const parsed = momoTransactionInputSchema.safeParse({
     ...input,
@@ -251,6 +271,7 @@ export async function recordMomoTransaction(
       businessDate: true,
       status: true,
       ledgerMode: true,
+      startOfDayConfirmedAt: true,
     },
   });
   if (!account) return { success: false, error: DENIED };
@@ -274,6 +295,17 @@ export async function recordMomoTransaction(
     if (!locationId || locationId !== account.locationId) {
       return { success: false, error: DENIED };
     }
+  }
+
+  // Every new transaction must belong to a day that was explicitly opened
+  // with confirmed actual opening balances. This is the server boundary for
+  // callers that bypass the Quick Transaction screen.
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      success: false,
+      error:
+        "Confirm the opening physical cash and E-cash for this business day before recording transactions.",
+    };
   }
 
   const occurredAt = new Date(values.occurredAt);
@@ -344,6 +376,8 @@ export async function recordMomoTransaction(
           occurredAt,
           reference: values.reference,
           externalReference: values.externalReference ?? null,
+          customerPhone,
+          customerPhoneRaw,
           recordingSource: "manual_operator",
           verificationStatus: "operator_recorded",
           status: "recorded",
@@ -376,6 +410,7 @@ export async function recordMomoTransaction(
           reference: values.reference,
           recordingSource: "manual_operator",
           verificationStatus: "operator_recorded",
+          customerPhoneCaptured: Boolean(customerPhone),
           supportingEvidence: values.supportingEvidence?.trim() || null,
         },
       });
@@ -514,6 +549,8 @@ export async function reverseMomoTransaction(input: {
           direction: "reversal",
           amount: original.amount,
           commissionAmount: original.commissionAmount,
+          customerPhone: original.customerPhone,
+          customerPhoneRaw: original.customerPhoneRaw,
           businessDate: original.businessDate,
           occurredAt: new Date(),
           reference: `REV-${original.reference}`.slice(0, 64),
@@ -573,6 +610,7 @@ export async function correctMomoTransaction(input: {
   reference: string;
   externalReference?: string | null;
   note?: string;
+  customerPhone?: string | null;
   supportingEvidence?: string;
   reason: string;
   idempotencyKey: string;
@@ -647,6 +685,14 @@ export async function correctMomoTransaction(input: {
   }
   const values = parsed.data;
   if (!isMomoNetwork(values.network)) return { success: false, error: "Choose a valid network." };
+  let correctedPhone: string | null = original.customerPhone;
+  let correctedPhoneRaw: string | null = original.customerPhoneRaw;
+  if (input.customerPhone != null && String(input.customerPhone).trim() !== "") {
+    const phone = normalizeGhanaPhone(input.customerPhone);
+    if (!phone.ok) return { success: false, error: phone.error };
+    correctedPhone = phone.phone;
+    correctedPhoneRaw = phone.raw;
+  }
 
   const occurredAt = new Date(values.occurredAt);
   if (!isWithinBusinessDate(occurredAt, original.dailyAccount.businessDate)) {
@@ -702,6 +748,8 @@ export async function correctMomoTransaction(input: {
           direction: deriveDirection(original.type as MomoTransactionType),
           amount: values.amount,
           commissionAmount: values.commissionAmount,
+          customerPhone: correctedPhone,
+          customerPhoneRaw: correctedPhoneRaw,
           businessDate: original.businessDate,
           occurredAt,
           reference: values.reference,
@@ -993,8 +1041,11 @@ export interface AccountLedgerView {
 }
 
 function commissionSourceNote(summary: LedgerSummary): string {
+  if (summary.commissionBasis === "combined") {
+    return "Total commission = commission captured on individual transactions + additional daily commission. Nothing is counted twice.";
+  }
   if (summary.commissionBasis === "day_total") {
-    return "Commission is taken from the day-total commission entries. Per-transaction commission amounts are reference only.";
+    return "Commission is taken from the additional daily commission entries.";
   }
   if (summary.commissionBasis === "per_transaction") {
     return "Commission is summed from the commission amount recorded on each transaction.";

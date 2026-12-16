@@ -3,30 +3,23 @@
 /**
  * Quick Transaction — the dashboard's per-customer recording path.
  *
- * This is an entry point, not a second ledger. It does exactly two things:
+ * The business day must be opened first with Start Business Day. Quick
+ * Transaction never creates a day lazily and never submits one. It hands the
+ * transaction to `recordMomoTransaction`, the same server action the report
+ * uses, so validation, idempotency, unique reference, the audit row and the
+ * tenant/worker/location checks are identical on both paths.
  *
- *   1. It makes sure today's draft daily account exists for the agent's own
- *      location, in transaction-ledger mode, carrying the previous reviewed
- *      close forward exactly like the full daily report does.
- *   2. It hands the transaction to `recordMomoTransaction`, the same server
- *      action the report uses, so validation, idempotency, the unique business
- *      reference, the audit row and the tenant/worker/location checks are
- *      identical on both paths. There is one writer, one set of rules and one
- *      table of rows.
- *
- * Because the rows hang off the same daily account, the end-of-day report
- * re-derives commission, debts, other income, airtime and expenses from them at
- * submit time. Recording a transaction never submits, finalises or approves a
- * report, and an agent who does not use Quick Transaction keeps the ordinary
- * totals workflow unchanged.
+ * Original saved rows are never edited or deleted here. A correction is a new,
+ * explicitly authorised and audited reversal/correction record linked to the
+ * original, which stays intact.
  */
 
 import { db } from "@/lib/db";
 import { requireTenantWorker } from "@/lib/tenant";
-import { createAuditLogTx } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
-import { ghanaBusinessDate, isLateEntry, parseBusinessDate } from "@/lib/momo-daily-reporting";
-import { resolveOpeningCarryForward, ledgerSummaryForAccount } from "@/lib/momo-ledger-service";
+import { ghanaBusinessDate, parseBusinessDate } from "@/lib/momo-daily-reporting";
+import { normalizeGhanaPhone } from "@/lib/customer-phone";
+import { ledgerSummaryForAccount } from "@/lib/momo-ledger-service";
 import { summariseLedger, type LedgerSummary } from "@/lib/momo-ledger";
 import {
   enableLedgerMode,
@@ -34,9 +27,6 @@ import {
   recordMomoTransaction,
 } from "@/lib/actions/momo-ledger.actions";
 
-/** The only transaction types a customer-facing quick entry may record. */
-// A "use server" module may only export async functions, so the type list
-// stays local and the exported form is a type.
 const QUICK_TRANSACTION_TYPES = ["cash_in", "cash_out", "airtime_sale"] as const;
 export type QuickTransactionType = (typeof QUICK_TRANSACTION_TYPES)[number];
 
@@ -47,6 +37,9 @@ export interface QuickTransactionEntryView {
   network: string;
   networkLabel: string;
   amount: number;
+  commissionAmount: number;
+  customerPhone: string | null;
+  customerPhoneRaw: string | null;
   reference: string;
   occurredAt: string;
   status: string;
@@ -56,13 +49,14 @@ export interface QuickTransactionDay {
   businessDate: string;
   locationName: string;
   locationCode: string;
-  /** Null until the first transaction is saved; the day is created lazily. */
   accountId: string | null;
   accountStatus: string | null;
   ledgerMode: string | null;
-  /** True when the panel can accept a new transaction right now. */
+  /** True when today's business day has been confirmed open. */
+  started: boolean;
+  /** True when the agent must complete or confirm Start Business Day first. */
+  needsStartOfDay: boolean;
   canRecord: boolean;
-  /** Plain-English reason the panel is closed, when it is. */
   blockedReason: string | null;
   summary: LedgerSummary | null;
   recent: QuickTransactionEntryView[];
@@ -94,12 +88,6 @@ async function requireAgentLocation() {
   return { ctx, user };
 }
 
-/**
- * Read model for the dashboard panel.
- *
- * Everything is resolved from the session: the agent's own location and today's
- * business date. The client cannot ask for another location's day.
- */
 export async function getQuickTransactionDay(): Promise<QuickTransactionDay | null> {
   const { ctx, user } = await requireAgentLocation();
   if (!user?.locationId || !user.location) return null;
@@ -114,9 +102,17 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
       locationId: user.locationId,
       businessDate: dateObj,
     },
-    select: { id: true, workerId: true, status: true, ledgerMode: true },
+    select: {
+      id: true,
+      workerId: true,
+      status: true,
+      ledgerMode: true,
+      startOfDayConfirmedAt: true,
+    },
   });
 
+  const active = user.location.status === "active";
+  const confirmed = Boolean(account?.startOfDayConfirmedAt);
   const base: QuickTransactionDay = {
     businessDate,
     locationName: user.location.name,
@@ -124,11 +120,16 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
     accountId: null,
     accountStatus: null,
     ledgerMode: null,
-    canRecord: user.location.status === "active",
-    blockedReason:
-      user.location.status === "active"
-        ? null
-        : "This location is not active. Ask your administrator to activate it.",
+    started: confirmed,
+    needsStartOfDay: !confirmed,
+    canRecord: false,
+    blockedReason: !active
+      ? "This location is not active. Ask your administrator to activate it."
+      : !account
+        ? "Start your business day first. Record your opening physical cash and E-cash, then record customer transactions."
+        : !account.startOfDayConfirmedAt
+          ? "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions."
+          : null,
     summary: null,
     recent: [],
   };
@@ -157,6 +158,19 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
         "Today's report has already been submitted. Ask your administrator to correct it if something is missing.",
     };
   }
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      ...base,
+      accountId: account.id,
+      accountStatus: account.status,
+      ledgerMode: account.ledgerMode,
+      started: false,
+      needsStartOfDay: true,
+      canRecord: false,
+      blockedReason:
+        "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions.",
+    };
+  }
 
   const view = await getAccountLedgerView(account.id);
   return {
@@ -176,6 +190,9 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
         network: entry.network,
         networkLabel: NETWORK_LABEL[entry.network] ?? entry.network,
         amount: entry.amount,
+        commissionAmount: entry.commissionAmount,
+        customerPhone: entry.customerPhone,
+        customerPhoneRaw: entry.customerPhoneRaw,
         reference: entry.reference,
         occurredAt: entry.occurredAt,
         status: entry.status,
@@ -185,8 +202,10 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
 
 export interface QuickTransactionInput {
   type: string;
+  customerPhone: string;
   network?: string;
   amount: number;
+  commissionAmount?: number;
   reference: string;
   occurredAt?: string;
   externalReference?: string | null;
@@ -206,11 +225,10 @@ export interface QuickTransactionResult {
 }
 
 /**
- * Save one customer transaction onto today's draft day.
+ * Save one customer transaction onto today's already-opened draft day.
  *
- * The day is created inside the same transaction as the first entry, so a
- * failed save never leaves an empty report behind and a saved entry can never
- * exist without its day.
+ * The day is never created here. If the agent has not completed Start Business
+ * Day, the action refuses and explains what to do first.
  */
 export async function recordQuickTransaction(
   input: QuickTransactionInput
@@ -229,6 +247,26 @@ export async function recordQuickTransaction(
     };
   }
 
+  // Customer contact number is required for every new Quick Transaction.
+  const phone = normalizeGhanaPhone(input.customerPhone);
+  if (!phone.ok) {
+    return { success: false, error: phone.error };
+  }
+
+  const commissionAmount =
+    input.commissionAmount === undefined || input.commissionAmount === null
+      ? 0
+      : Number(input.commissionAmount);
+  if (!Number.isFinite(commissionAmount) || commissionAmount < 0) {
+    return { success: false, error: "Commission must be zero or more." };
+  }
+  if (
+    Number.isFinite(commissionAmount) &&
+    Math.abs(commissionAmount * 100 - Math.round(commissionAmount * 100)) > 1e-6
+  ) {
+    return { success: false, error: "Commission must use no more than two decimal places." };
+  }
+
   const locationId = user.locationId;
   const businessDate = ghanaBusinessDate();
   const dateObj = parseBusinessDate(businessDate);
@@ -236,117 +274,79 @@ export async function recordQuickTransaction(
 
   let account = await db.dailyAccount.findFirst({
     where: { tenantId: ctx.tenantId, locationId, businessDate: dateObj },
-    select: { id: true, workerId: true, status: true, ledgerMode: true },
+    select: {
+      id: true,
+      workerId: true,
+      status: true,
+      ledgerMode: true,
+      startOfDayConfirmedAt: true,
+    },
   });
 
-  if (account) {
-    if (account.workerId !== ctx.userId) {
+  if (!account) {
+    return {
+      success: false,
+      error:
+        "Start your business day first. Record your opening physical cash and E-cash, then record customer transactions.",
+    };
+  }
+  if (account.workerId !== ctx.userId) {
+    return {
+      success: false,
+      error:
+        "Today's report for this location belongs to another agent. Ask your administrator to record this transaction.",
+    };
+  }
+  if (account.status !== "draft") {
+    return {
+      success: false,
+      error:
+        "Today's report is already submitted. Ask your administrator to correct it instead of adding a transaction.",
+    };
+  }
+  if (!account.startOfDayConfirmedAt) {
+    return {
+      success: false,
+      error:
+        "Confirm your opening physical cash and E-cash to start the business day before recording customer transactions.",
+    };
+  }
+  if (account.ledgerMode !== "ledger") {
+    const switched = await enableLedgerMode(account.id);
+    if (!switched.success) {
       return {
         success: false,
         error:
-          "Today's report for this location belongs to another agent. Ask your administrator to record this transaction.",
+          switched.error ??
+          "This day already has manually entered totals, so individual transactions cannot be added to it.",
       };
     }
-    if (account.status !== "draft") {
-      return {
-        success: false,
-        error:
-          "Today's report is already submitted. Ask your administrator to correct it instead of adding a transaction.",
-      };
-    }
-    if (account.ledgerMode !== "ledger") {
-      // A day that already carries manual totals cannot be converted without
-      // either double counting or silently discarding those figures. The
-      // existing guard refuses that; surface its explanation in plain English.
-      const switched = await enableLedgerMode(account.id);
-      if (!switched.success) {
-        return {
-          success: false,
-          error:
-            switched.error ??
-            "This day already has manually entered totals, so individual transactions cannot be added to it.",
-        };
-      }
-      account = { ...account, ledgerMode: "ledger" };
-    }
-  } else {
-    const carry = await resolveOpeningCarryForward({
-      tenantId: ctx.tenantId,
-      locationId,
-      businessDate: dateObj,
-    });
-
-    account = await db.$transaction(async (tx) => {
-      const created = await tx.dailyAccount.create({
-        data: {
-          tenantId: ctx.tenantId,
-          locationId,
-          workerId: ctx.userId,
-          businessDate: dateObj,
-          status: "draft",
-          ledgerMode: "ledger",
-          ledgerCutoverAt: new Date(),
-          openingCash: carry.openingCash ?? 0,
-          openingMomoFloat: carry.openingMomoFloat ?? 0,
-          openingBalanceSource: carry.available ? "carried" : "manual",
-          carriedFromAccountId: carry.sourceAccountId,
-        },
-        select: { id: true, workerId: true, status: true, ledgerMode: true },
-      });
-
-      await createAuditLogTx(tx, {
-        userId: ctx.userId,
-        tenantId: ctx.tenantId,
-        branchId: locationId,
-        action: "daily_account.created",
-        entityType: "daily_account",
-        entityId: created.id,
-        details: {
-          locationId,
-          businessDate,
-          origin: "quick_transaction",
-          ledgerMode: "ledger",
-          openingBalanceSource: carry.available ? "carried" : "manual",
-          carriedFromAccountId: carry.sourceAccountId,
-          carryReason: carry.reason,
-          lateEntry: isLateEntry({ businessDate: dateObj, createdAt: new Date() }),
-        },
-      });
-      return created;
-    });
+    account = { ...account, ledgerMode: "ledger" };
   }
 
-  // One writer for ledger rows. This re-checks the session, the tenant, the
-  // account owner, the location, the ledger mode, the business-date window and
-  // the idempotency key, and writes the audit row in the same transaction.
   const recorded = await recordMomoTransaction(account.id, {
     type: input.type,
     network: input.network ?? "unassigned",
     amount: input.amount,
+    commissionAmount,
     occurredAt: input.occurredAt ?? new Date().toISOString(),
     reference: input.reference,
     externalReference: input.externalReference ?? null,
     note: input.note,
+    customerPhone: input.customerPhone,
     idempotencyKey: input.idempotencyKey,
   });
 
   if (!recorded.success) return { success: false, error: recorded.error };
 
   const payload = recorded.data as {
-    entry: {
-      id: string;
-      type: string;
-      network: string;
-      amount: number;
-      reference: string;
-      occurredAt: string;
-      status: string;
-    };
+    entry: QuickTransactionEntryView;
     duplicate: boolean;
   };
 
   const summary = await ledgerSummaryForAccount(account.id, ctx.tenantId);
   revalidatePath("/worker/dashboard");
+  revalidatePath("/worker/transactions");
 
   return {
     success: true,
@@ -361,6 +361,9 @@ export async function recordQuickTransaction(
         network: payload.entry.network,
         networkLabel: NETWORK_LABEL[payload.entry.network] ?? payload.entry.network,
         amount: payload.entry.amount,
+        commissionAmount: payload.entry.commissionAmount ?? commissionAmount,
+        customerPhone: payload.entry.customerPhone ?? phone.phone,
+        customerPhoneRaw: payload.entry.customerPhoneRaw ?? phone.raw,
         reference: payload.entry.reference,
         occurredAt: payload.entry.occurredAt,
         status: payload.entry.status,
@@ -369,12 +372,6 @@ export async function recordQuickTransaction(
   };
 }
 
-/**
- * Read-only totals for one day, used by the end-of-day report.
- *
- * The report must not offer a second entry form, but it still needs the figures
- * the recorded transactions imply. This returns them without any mutation.
- */
 export async function getQuickTransactionSummary(accountId: string): Promise<{
   summary: LedgerSummary;
   ledgerMode: string;
@@ -389,23 +386,6 @@ export async function getQuickTransactionSummary(accountId: string): Promise<{
   };
 }
 
-/**
- * Day-level figures on a ledger-backed day: commission, debts collected, other
- * income and expenses.
- *
- * These are not customer transactions, so they are not part of Quick
- * Transaction. They are the agent's own end-of-day figures, and on a
- * ledger-backed day they must still reach the ledger or the accountability
- * total would silently lose them: the report hides the manual commission,
- * debts, other income and expense fields precisely so the same money cannot be
- * counted twice.
- *
- * The safe way to keep both properties is to write them as ordinary, audited
- * ledger rows through the same writer every other entry uses. The report then
- * derives commission, debts, other income and expenses from rows, exactly as it
- * already does — no formula changes, no aggregate column written, and nothing
- * counted twice because there is still one source of truth.
- */
 const DAY_FIGURE_TYPES = [
   "commission",
   "debts_collected",
@@ -438,7 +418,6 @@ export async function recordDayFigure(input: {
     where: { id: input.accountId, tenantId: ctx.tenantId },
     select: { id: true, businessDate: true, ledgerMode: true, tenantId: true },
   });
-  // The writer below re-checks the account owner and the draft/ledger state.
   if (!account) return { success: false, error: "That day could not be found." };
 
   const stamp = account.businessDate.toISOString().slice(0, 10).replace(/-/g, "").slice(2);

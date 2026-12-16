@@ -162,6 +162,16 @@ async function ledgerAccount(workerId: string, locationId: string, date: string)
   const accountId = (created.data as { id: string }).id;
   const enabled = await enableLedgerMode(accountId);
   expect(enabled.success).toBe(true);
+  // Ledger behaviour tests use a day whose Start-of-Day confirmation is
+  // already recorded. Start-of-Day enforcement has its own acceptance tests.
+  await prisma.dailyAccount.update({
+    where: { id: accountId },
+    data: {
+      startOfDayConfirmedAt: new Date(),
+      startOfDayConfirmedBy: workerId,
+      startOfDaySource: "start_of_day",
+    },
+  });
   return accountId;
 }
 
@@ -217,8 +227,11 @@ describe("ledger totals", () => {
       { type: "cash_in", amount: 100, commissionAmount: 3, status: "recorded" },
       { type: "commission", amount: 20, status: "recorded" },
     ]);
-    expect(withDayTotal.commissionBasis).toBe("day_total");
-    expect(withDayTotal.commission).toBe(20);
+    // Total commission = transaction commission + additional daily commission.
+    expect(withDayTotal.commissionBasis).toBe("combined");
+    expect(withDayTotal.transactionCommission).toBe(3);
+    expect(withDayTotal.additionalCommission).toBe(20);
+    expect(withDayTotal.commission).toBe(23);
   });
 
   it("excludes reversed, corrected and reversal rows from effective totals", () => {

@@ -17,7 +17,6 @@ import { recordDayFigure } from "@/lib/actions/quick-transaction.actions";
 import type { LedgerSummary } from "@/lib/momo-ledger";
 
 const FIGURES = [
-  { type: "commission", label: "Commission", hint: "Your commission for the day." },
   { type: "debts_collected", label: "Debts collected", hint: "Money paid back to you today." },
   { type: "other_income", label: "Other income", hint: "Approved income that is not commission." },
   { type: "expense", label: "Expense", hint: "A business cost you paid from cash." },
@@ -35,7 +34,7 @@ export default function DayFiguresPanel({
   accountId: string;
   onSummaryChange?: (summary: LedgerSummary) => void;
 }) {
-  const [type, setType] = useState<string>("commission");
+  const [type, setType] = useState<string>("debts_collected");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -82,9 +81,10 @@ export default function DayFiguresPanel({
     <div id="day-figures" className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50/60 p-3">
       <p className="text-sm font-bold text-sky-950">Today&apos;s other figures</p>
       <p className="mt-0.5 text-xs text-sky-900">
-        Commission, debts collected, other income and expenses are added here because this day
-        is built from recorded transactions. Each one is saved as a separate entry, so nothing is
-        counted twice.
+        Debts collected, other income and expenses are added here because this day is built from
+        recorded transactions. Commission not already captured on transactions goes in the
+        &ldquo;Additional commission earned today&rdquo; field instead. Each entry is saved once,
+        so nothing is counted twice.
       </p>
 
       <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">

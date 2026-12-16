@@ -112,15 +112,20 @@ export default function QuickTransactionSummary({
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             {summary && summary.entryCount > 0
-              ? "These are added to today's report automatically. You only count the closing cash and E-cash below."
-              : "No customer transactions were recorded today. You can still complete this report with your daily totals."}
+              ? draft
+                ? "These are added to today's report automatically. You only count the closing cash and E-cash below."
+                : "Individual transactions recorded for this submitted day. Manual totals entered at End-of-Day are included in the report below."
+              : draft
+                ? "No customer transactions were recorded today. You can still complete this report with your daily totals."
+                : "No individual customer transactions were recorded for this day. The report below shows the totals entered at End-of-Day."}
           </p>
         </div>
         <Link
-          href="/worker/dashboard"
+          href={draft ? "/worker/dashboard" : "/worker/transactions"}
           className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-900"
         >
-          Record on dashboard <ArrowRight size={14} aria-hidden />
+          {draft ? "Record on dashboard" : "Open transaction history"}{" "}
+          <ArrowRight size={14} aria-hidden />
         </Link>
       </div>
 
@@ -139,7 +144,7 @@ export default function QuickTransactionSummary({
 
       {summary && summary.entryCount > 0 && (
         <>
-          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-4">
+          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-5">
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                 Cash In
@@ -166,11 +171,25 @@ export default function QuickTransactionSummary({
             </div>
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                Transaction commission
+              </dt>
+              <dd className="tnum text-sm font-bold text-slate-800">
+                <CediAmount amount={summary.transactionCommission} />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                 Entries
               </dt>
               <dd className="tnum text-sm font-bold text-slate-800">{summary.entryCount}</dd>
             </div>
           </dl>
+
+          <p className="mt-2 text-xs text-slate-500">
+            {draft
+              ? "Amounts above are from individual transactions. Enter any remaining totals and additional commission in End-of-Day below."
+              : "Amounts above are from individual transactions. The totals below include any remaining manual entries entered at End-of-Day, each counted once."}
+          </p>
 
           <ul className="mt-3 divide-y divide-slate-100">
             {entries.slice(0, 8).map((entry) => (
@@ -184,14 +203,24 @@ export default function QuickTransactionSummary({
                       </span>
                     )}
                   </p>
+                  <p className="truncate text-[11px] text-slate-600">
+                    {entry.customerPhone ? entry.customerPhone : "Phone not recorded (historical entry)"}
+                  </p>
                   <p className="truncate font-mono text-[11px] text-slate-500">
                     {entry.reference}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="tnum text-sm font-semibold text-slate-900">
-                    <CediAmount amount={entry.amount} />
-                  </span>
+                  <div className="text-right">
+                    <span className="tnum block text-sm font-semibold text-slate-900">
+                      <CediAmount amount={entry.amount} />
+                    </span>
+                    {entry.commissionAmount > 0 && (
+                      <span className="tnum block text-[11px] text-emerald-700">
+                        Commission <CediAmount amount={entry.commissionAmount} />
+                      </span>
+                    )}
+                  </div>
                   {draft && entry.status === "recorded" && (
                     <button
                       type="button"
@@ -261,7 +290,9 @@ export default function QuickTransactionSummary({
       {(!summary || summary.entryCount === 0) && (
         <p className="mt-3 flex items-center gap-2 rounded-xl border border-dashed border-slate-200 px-3 py-3 text-sm text-slate-500">
           <Receipt size={16} aria-hidden />
-          Nothing recorded yet. That is fine — enter your daily totals below.
+          {draft
+            ? "Nothing recorded yet. That is fine — enter your daily totals below."
+            : "No individual customer transactions were recorded for this day. The report below shows the totals entered at End-of-Day."}
         </p>
       )}
     </section>

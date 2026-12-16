@@ -334,6 +334,10 @@ export async function saveDailyAccount(
     const value = moneyField(name);
     return Number.isFinite(value) ? value : 0;
   };
+  const hasMoneyField = (name: string): boolean => {
+    const raw = formData.get(name);
+    return typeof raw === "string" && raw.trim() !== "";
+  };
   // Airtime is optional. A blank field means zero. A malformed value stays NaN
   // so schema validation rejects it instead of silently recording zero.
   const optionalMoneyFieldStrict = (name: string): number => {
@@ -354,7 +358,11 @@ export async function saveDailyAccount(
     totalAirtimeSold: optionalMoneyFieldStrict("totalAirtimeSold"),
     totalCashReceived: 0,
     totalCashPaid: 0,
-    commission: moneyField("commission"),
+    commission: hasMoneyField("commission")
+      ? moneyField("commission")
+      : hasMoneyField("additionalCommission")
+        ? optionalMoneyField("additionalCommission")
+        : moneyField("commission"),
     debtsCollected: optionalMoneyField("debtsCollected"),
     otherIncome: 0,
     closingMomoFloat: moneyField("closingMomoFloat"),
@@ -396,28 +404,49 @@ export async function saveDailyAccount(
     return { success: false, error: validated.error.issues[0].message };
   }
 
-  // In ledger mode the individual transaction rows are the source of truth for
-  // commission, debts, other income, airtime and expenses. The manual fields in
-  // the same form are ignored so the same money cannot be counted twice.
+  // Mixed recording without double counting:
+  //   - recorded Quick Transactions provide their own totals (read-only);
+  //   - the form's manual fields hold ONLY the remaining totals not captured
+  //     individually, plus additional commission not on any transaction.
+  // Both are added once to build the stored day totals.
   const isLedger = account.ledgerMode === "ledger";
   const ledgerSummary = isLedger
     ? await ledgerSummaryForAccount(account.id, ctx.tenantId)
     : null;
-  const effective = ledgerSummary
-    ? {
-        commission: ledgerSummary.commission,
-        debtsCollected: ledgerSummary.debtsCollected,
-        otherIncome: ledgerSummary.otherIncome,
-        airtimeSold: ledgerSummary.airtimeSold,
-        totalExpenses: ledgerSummary.expenses,
-      }
-    : {
-        commission: parsed.commission,
-        debtsCollected: parsed.debtsCollected,
-        otherIncome: 0,
-        airtimeSold: parsed.totalAirtimeSold,
-        totalExpenses: expenseResult.total,
-      };
+  const manualCashIn = hasMoneyField("manualCashIn")
+    ? optionalMoneyField("manualCashIn")
+    : isLedger
+      ? 0
+      : optionalMoneyField("totalCashIn");
+  const manualCashOut = hasMoneyField("manualCashOut")
+    ? optionalMoneyField("manualCashOut")
+    : isLedger
+      ? 0
+      : optionalMoneyField("totalCashOut");
+  const manualAirtimeSale = hasMoneyField("manualAirtimeSale")
+    ? optionalMoneyField("manualAirtimeSale")
+    : isLedger
+      ? 0
+      : parsed.totalAirtimeSold;
+  // Older clients posted a single `commission`. On an aggregate day that is
+  // still the manual commission. On a ledger day the old field is ignored; the
+  // explicit `additionalCommission` field is the additive input.
+  const additionalCommission = hasMoneyField("additionalCommission")
+    ? optionalMoneyField("additionalCommission")
+    : isLedger
+      ? 0
+      : parsed.commission;
+  const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+  const combinedCashIn = roundMoney((ledgerSummary?.cashIn ?? 0) + manualCashIn);
+  const combinedCashOut = roundMoney((ledgerSummary?.cashOut ?? 0) + manualCashOut);
+  const combinedAirtime = roundMoney((ledgerSummary?.airtimeSold ?? 0) + manualAirtimeSale);
+  const effective = {
+    commission: roundMoney((ledgerSummary?.commission ?? 0) + additionalCommission),
+    debtsCollected: ledgerSummary ? ledgerSummary.debtsCollected : parsed.debtsCollected,
+    otherIncome: ledgerSummary ? ledgerSummary.otherIncome : 0,
+    airtimeSold: combinedAirtime,
+    totalExpenses: ledgerSummary ? ledgerSummary.expenses : expenseResult.total,
+  };
   const effectiveExpenses = ledgerSummary ? [] : expenses;
   const totalExpenses = effective.totalExpenses;
 
@@ -530,9 +559,13 @@ export async function saveDailyAccount(
         openingCash: parsed.openingCash,
         additionalCashReceived: parsed.additionalCashReceived,
         additionalMomoFloat: parsed.additionalMomoFloat,
-        totalCashIn: parsed.totalCashIn,
-        totalCashOut: parsed.totalCashOut,
+        totalCashIn: combinedCashIn,
+        totalCashOut: combinedCashOut,
         totalAirtimeSold: effective.airtimeSold,
+        manualCashIn,
+        manualCashOut,
+        manualAirtimeSale,
+        additionalCommission,
         totalCashReceived: 0,
         totalCashPaid: 0,
         commission: effective.commission,
@@ -950,15 +983,23 @@ export async function submitDailyAccount(
   let otherIncome: number;
   let airtimeSold: number;
   let ledgerEntryCount = 0;
+  let totalCashIn =
+    Number(account.totalCashIn ?? 0) + Number(account.manualCashIn ?? 0);
+  let totalCashOut =
+    Number(account.totalCashOut ?? 0) + Number(account.manualCashOut ?? 0);
 
   if (account.ledgerMode === "ledger") {
     const summary = await ledgerSummaryForAccount(account.id, ctx.tenantId);
     ledgerEntryCount = summary.entryCount;
     totalExpenses = summary.expenses;
-    commission = summary.commission;
+    const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    // Commission = transaction commission + additional daily commission, once.
+    commission = round(summary.commission + Number(account.additionalCommission ?? 0));
     debtsCollected = summary.debtsCollected;
     otherIncome = summary.otherIncome;
-    airtimeSold = summary.airtimeSold;
+    airtimeSold = round(summary.airtimeSold + Number(account.manualAirtimeSale ?? 0));
+    totalCashIn = round(summary.cashIn + Number(account.manualCashIn ?? 0));
+    totalCashOut = round(summary.cashOut + Number(account.manualCashOut ?? 0));
   } else {
     const validatedExpenses = parseExpenseLines(
       account.expenses.map((expense) => ({
@@ -974,6 +1015,8 @@ export async function submitDailyAccount(
     debtsCollected = Number(account.debtsCollected);
     otherIncome = Number(account.otherIncome ?? 0);
     airtimeSold = Number(account.totalAirtimeSold);
+    totalCashIn = Number(account.totalCashIn ?? 0);
+    totalCashOut = Number(account.totalCashOut ?? 0);
   }
 
   if (
@@ -1160,6 +1203,8 @@ export async function submitDailyAccount(
           status: "submitted",
           submittedAt: new Date(),
           totalExpenses,
+          totalCashIn,
+          totalCashOut,
           commission,
           debtsCollected,
           otherIncome,

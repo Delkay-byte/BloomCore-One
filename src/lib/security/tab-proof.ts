@@ -2,8 +2,8 @@ import { createHash } from "crypto";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
-import { isSessionRecordActive, touchSessionRecord } from "./session-store";
-import { mfaPolicy } from "./config";
+import { touchSessionRecord } from "./session-store";
+import { mfaPolicy, sessionIdleTimeoutSeconds } from "./config";
 import type { JwtPayload } from "@/lib/auth";
 import type { ModuleName } from "@/lib/auth";
 
@@ -12,7 +12,13 @@ export const TAB_CLIENT_HEADER = "x-bloomcore-tab-client";
 export const TAB_PATH_HEADER = "x-bloomcore-tab-path";
 export const TAB_REQUEST_ID_HEADER = "x-bloomcore-tab-request-id";
 export const TAB_PROOF_VERSION = 1;
-const PROOF_MAX_SKEW_SECONDS = 90;
+// Proof timestamps are signed by the browser. A device whose clock is a little
+// behind the server used to fail every proof at once, which looked like a
+// sudden logout after refresh or a completed action. The worker calibrates to
+// server time, and this wider window keeps a modest device drift harmless.
+// Replay protection does not depend on the window: each proof nonce is
+// single-use and the signed session must still be active.
+export const PROOF_MAX_SKEW_SECONDS = 300;
 
 /**
  * One proof is attached to one browser request, but several server helpers may
@@ -232,7 +238,27 @@ export const verifyTabProof = cache(async function verifyTabProof(
       return null;
     }
 
-    if (!(await isSessionRecordActive(credential.sessionId))) return null;
+    // Resolve the live session record once: it must be unrevoked and unexpired,
+    // and its server-side lastSeenAt is the authoritative activity clock. The
+    // credential payload is a login-time snapshot whose lastActivityAt never
+    // advances, so enforcing the idle timeout against that snapshot logged out
+    // active tabs exactly N minutes after login.
+    const sessionRecord = await db.sessionRecord.findUnique({
+      where: { id: credential.sessionId },
+    });
+    if (
+      !sessionRecord ||
+      sessionRecord.revokedAt ||
+      sessionRecord.expiresAt.getTime() <= now * 1000
+    ) {
+      return null;
+    }
+    const idleLimitSeconds =
+      credential.module === "platform"
+        ? Math.min(sessionIdleTimeoutSeconds(), 3600)
+        : sessionIdleTimeoutSeconds();
+    const lastSeenSeconds = Math.floor(sessionRecord.lastSeenAt.getTime() / 1000);
+    if (now - lastSeenSeconds > idleLimitSeconds) return null;
 
     // Single-use nonce. A retry inside the SAME browser request may be seen by
     // several server helpers; the request id makes that idempotent. A replay
@@ -262,17 +288,21 @@ export const verifyTabProof = cache(async function verifyTabProof(
       if (existing.expiresAt.getTime() <= now * 1000) return null;
     }
 
-    const payload = JSON.parse(credential.payloadJson) as JwtPayload;
+    const storedPayload = JSON.parse(credential.payloadJson) as JwtPayload;
     if (
-      !payload?.userId &&
-      !(payload.kind === "platform" && typeof payload.adminId === "string")
+      !storedPayload?.userId &&
+      !(storedPayload.kind === "platform" && typeof storedPayload.adminId === "string")
     ) {
       return null;
     }
-    if (payload.tokenUse === "workspace-selection" && !options.allowSelection) {
+    if (storedPayload.tokenUse === "workspace-selection" && !options.allowSelection) {
       return null;
     }
-    if (mfaPolicy() === "enforce" && payload.amr !== "pwd+mfa") return null;
+    if (mfaPolicy() === "enforce" && storedPayload.amr !== "pwd+mfa") return null;
+    const payload: JwtPayload = {
+      ...storedPayload,
+      lastActivityAt: lastSeenSeconds,
+    };
 
     await touchSessionRecord(credential.sessionId);
     // lastUsedAt is informational only; authorisation above already checked

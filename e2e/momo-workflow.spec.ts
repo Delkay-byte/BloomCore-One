@@ -126,19 +126,32 @@ test.describe("MoMo worker workspace", () => {
   }) => {
     await loginWorker(page);
 
-    const start = page.getByRole("button", { name: "Start daily account" });
-    const resume = page.getByRole("link", { name: /Continue account/ });
-    if (await start.isVisible().catch(() => false)) {
-      await start.click();
-    } else {
-      await resume.click();
+    // Step 1 is now the explicit Start Business Day confirmation. The seeded
+    // prior close for this location is GH₵125 cash / GH₵280 E-cash, so those
+    // counted amounts are entered unchanged; a material difference would
+    // require a reason and is not what this test exercises.
+    const startDay = page.getByRole("button", { name: "Start Business Day" });
+    if (await startDay.isVisible().catch(() => false)) {
+      await fillMoney(page, "#start-opening-cash", 125);
+      await fillMoney(page, "#start-opening-float", 280);
+      if (await page.locator("#start-cash-reason").isVisible().catch(() => false)) {
+        await page.locator("#start-cash-reason").selectOption({ index: 1 });
+      }
+      if (await page.locator("#start-float-reason").isVisible().catch(() => false)) {
+        await page.locator("#start-float-reason").selectOption({ index: 1 });
+      }
+      await startDay.click();
     }
+    await page
+      .getByRole("link", { name: /Open end-of-day|Continue account/ })
+      .first()
+      .click();
     await page.waitForURL(/\/worker\/daily\//, { timeout: 30_000 });
     await waitForHydration(page, "#opening-cash");
 
-    await fillMoney(page, "#opening-cash", 100);
-    await fillMoney(page, "#opening-float", 500);
-    await fillMoney(page, "#closing-cash", 600);
+    await fillMoney(page, "#opening-cash", 125);
+    await fillMoney(page, "#opening-float", 280);
+    await fillMoney(page, "#closing-cash", 405);
     await fillMoney(page, "#closing-float", 0);
 
     // A seeded prior close can make this opening material. The control requires
@@ -158,7 +171,9 @@ test.describe("MoMo worker workspace", () => {
     await dialog.getByRole("button", { name: "Submit account" }).click();
     await expectSubmitted(page);
 
-    await expect(page.getByText("Today's account has been submitted")).toBeVisible();
+    await expect(
+      page.getByText("This day has been submitted. Your administrator can now review it.")
+    ).toBeVisible();
   });
 
   test("submits a positive difference without forcing a balance", async ({

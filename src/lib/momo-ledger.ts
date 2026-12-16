@@ -199,7 +199,7 @@ export interface LedgerRowForTotals {
   status: string;
 }
 
-export type CommissionBasis = "none" | "day_total" | "per_transaction";
+export type CommissionBasis = "none" | "day_total" | "per_transaction" | "combined";
 
 export interface LedgerSummary {
   entryCount: number;
@@ -207,7 +207,12 @@ export interface LedgerSummary {
   cashIn: number;
   cashOut: number;
   airtimeSold: number;
+  /** Total commission = transaction commission + additional daily commission. */
   commission: number;
+  /** Commission captured on individual transactions at entry. */
+  transactionCommission: number;
+  /** Additional daily commission rows (not captured on a transaction). */
+  additionalCommission: number;
   commissionBasis: CommissionBasis;
   debtsCollected: number;
   otherIncome: number;
@@ -299,14 +304,18 @@ export function summariseLedger(rows: LedgerRowForTotals[]): LedgerSummary {
     }
   }
 
-  const commission =
-    standaloneCommission > 0 ? standaloneCommission : perTransactionCommission;
+  // Total commission = commission captured on individual transactions +
+  // additional daily commission. The additional field is explicitly for
+  // commission not already on a transaction, so adding them never double counts.
+  const commission = Math.round((standaloneCommission + perTransactionCommission) * 100) / 100;
   const commissionBasis: CommissionBasis =
-    standaloneCommission > 0
-      ? "day_total"
-      : perTransactionCommission > 0
-        ? "per_transaction"
-        : "none";
+    standaloneCommission > 0 && perTransactionCommission > 0
+      ? "combined"
+      : standaloneCommission > 0
+        ? "day_total"
+        : perTransactionCommission > 0
+          ? "per_transaction"
+          : "none";
 
   const netIncrease =
     Math.round((commission + debtsCollected + otherIncome - expenses) * 100) / 100;
@@ -318,6 +327,8 @@ export function summariseLedger(rows: LedgerRowForTotals[]): LedgerSummary {
     cashOut: money(cashOut),
     airtimeSold: money(airtimeSold),
     commission: money(commission),
+    transactionCommission: money(perTransactionCommission),
+    additionalCommission: money(standaloneCommission),
     commissionBasis,
     debtsCollected: money(debtsCollected),
     otherIncome: money(otherIncome),
@@ -405,6 +416,18 @@ export const momoTransactionInputSchema = z
       .optional()
       .nullable(),
     note: z.string().trim().max(300, "The note must be 300 characters or fewer.").optional(),
+    customerPhone: z
+      .string()
+      .trim()
+      .max(30, "The customer phone number is too long.")
+      .optional()
+      .nullable(),
+    customerPhoneRaw: z
+      .string()
+      .trim()
+      .max(40, "The customer phone number is too long.")
+      .optional()
+      .nullable(),
     supportingEvidence: z
       .string()
       .trim()
@@ -426,13 +449,8 @@ export const momoTransactionInputSchema = z
           "A day-total commission row already carries the commission in its amount.",
       });
     }
-    if (definition.principalMovement && value.commissionAmount > 0 && value.type === "airtime_sale") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["commissionAmount"],
-        message: "Airtime sales do not carry a separate commission in this ledger.",
-      });
-    }
+    // Commission is always a separate field from the principal amount. It is
+    // allowed on every customer transaction type, including airtime sales.
   });
 
 export type MomoTransactionInput = z.infer<typeof momoTransactionInputSchema>;
