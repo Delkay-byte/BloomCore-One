@@ -12,7 +12,13 @@ export const TAB_CLIENT_HEADER = "x-bloomcore-tab-client";
 export const TAB_PATH_HEADER = "x-bloomcore-tab-path";
 export const TAB_REQUEST_ID_HEADER = "x-bloomcore-tab-request-id";
 export const TAB_PROOF_VERSION = 1;
-const PROOF_MAX_SKEW_SECONDS = 90;
+// Proof timestamps are signed by the browser. A device whose clock is a little
+// behind the server used to fail every proof at once, which looked like a
+// sudden logout after refresh or a completed action. The worker calibrates to
+// server time, and this wider window keeps a modest device drift harmless.
+// Replay protection does not depend on the window: each proof nonce is
+// single-use and the signed session must still be active.
+export const PROOF_MAX_SKEW_SECONDS = 300;
 
 /**
  * One proof is attached to one browser request, but several server helpers may

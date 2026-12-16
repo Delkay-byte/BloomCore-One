@@ -25,6 +25,13 @@ describe("tab session identity", () => {
     expect(worker).not.toContain("x-bloomcore-tab-session");
   });
 
+  it("signs proofs and expires assertions against server time", () => {
+    const worker = source("public/tab-session-sw.js");
+    expect(worker).toContain("CLOCK_HEALTH_URL = \"/api/health\"");
+    expect(worker).toContain("serverNowSeconds()");
+    expect(worker).not.toContain("const ts = Math.floor(Date.now() / 1000)");
+  });
+
   it("writes a legacy cookie only behind the explicit test bridge", () => {
     const auth = source("src/lib/auth.ts");
     const platform = source("src/lib/platform-auth.ts");

@@ -201,6 +201,20 @@ describe("tab proof of possession", () => {
     expect(await getAdminSession()).toBeNull();
   });
 
+  it("tolerates moderate device clock drift behind the server", async () => {
+    const { pair, credential, sessionId } = await fixture();
+    const proof = await signProof(pair.privateKey, {
+      credentialId: credential.id,
+      sessionId,
+      ts: Math.floor(Date.now() / 1000) - 150,
+      nonce: randomUUID(),
+      method: "GET",
+      path: "/admin/dashboard",
+    });
+    store.headers.set(TAB_PROOF_HEADER, proof);
+    expect(await getAdminSession()).not.toBeNull();
+  });
+
   it("rejects stale and malformed proofs", async () => {
     const { pair, credential, sessionId } = await fixture();
     const stale = await signProof(pair.privateKey, {
