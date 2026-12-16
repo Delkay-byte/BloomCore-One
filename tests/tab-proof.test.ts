@@ -136,6 +136,53 @@ describe("tab proof of possession", () => {
     expect(session?.jti).toBe(sessionId);
   });
 
+  it("keeps an active session alive past the login-time snapshot inactivity window", async () => {
+    const { pair, credential, sessionId } = await fixture();
+    const now = Math.floor(Date.now() / 1000);
+    await prisma.tabCredential.update({
+      where: { id: credential.id },
+      data: {
+        payloadJson: JSON.stringify({
+          ...JSON.parse(credential.payloadJson),
+          iat: now - 40_000,
+          exp: now + 3600,
+          lastActivityAt: now - 40_000,
+        }),
+      },
+    });
+    const proof = await signProof(pair.privateKey, {
+      credentialId: credential.id,
+      sessionId,
+      ts: now,
+      nonce: randomUUID(),
+      method: "GET",
+      path: "/admin/dashboard",
+    });
+    store.headers.set(TAB_PROOF_HEADER, proof);
+    const session = await getAdminSession();
+    expect(session?.userId).toBeTruthy();
+    expect(session?.lastActivityAt).toBeGreaterThanOrEqual(now - 5);
+  });
+
+  it("rejects a session idle beyond the inactivity timeout", async () => {
+    const { pair, credential, sessionId } = await fixture();
+    const now = Math.floor(Date.now() / 1000);
+    await prisma.sessionRecord.update({
+      where: { id: sessionId },
+      data: { lastSeenAt: new Date((now - 40_000) * 1000) },
+    });
+    const proof = await signProof(pair.privateKey, {
+      credentialId: credential.id,
+      sessionId,
+      ts: now,
+      nonce: randomUUID(),
+      method: "GET",
+      path: "/admin/dashboard",
+    });
+    store.headers.set(TAB_PROOF_HEADER, proof);
+    expect(await getAdminSession()).toBeNull();
+  });
+
   it("rejects replay of the same proof nonce", async () => {
     const { pair, credential, sessionId } = await fixture();
     const proof = await signProof(pair.privateKey, {

@@ -221,6 +221,16 @@ export function mfaPolicy(): MfaPolicy {
     : "optional";
 }
 
+/**
+ * Server-side inactivity timeout for staff/customer sessions (seconds).
+ * Platform sessions are capped at 3600 seconds by PLATFORM_SESSION_POLICY.
+ */
+export function sessionIdleTimeoutSeconds(): number {
+  const raw = process.env.SESSION_IDLE_TIMEOUT_SECONDS?.trim();
+  const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 28800;
+}
+
 /** Failed-login thresholds and cooldown schedule (milliseconds). */
 export const LOGIN_THROTTLE = {
   /** Failures within this rolling window count toward the progression. */
