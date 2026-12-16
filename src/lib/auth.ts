@@ -443,10 +443,17 @@ export const readModuleCookie = cache(async function readModuleCookie(module: Mo
   const verified = await verifyTabProof(module);
   if (verified) {
     const normalized = normalizePayload(verified.payload);
-    if (!payloadMatchesModule(normalized, module)) return null;
-    if (!(await isSessionCurrent(normalized))) return null;
+    if (!payloadMatchesModule(normalized, module)) {
+      console.error("[tabdiag]", "module_mismatch", module, normalized.module);
+      return null;
+    }
+    if (!(await isSessionCurrent(normalized))) {
+      console.error("[tabdiag]", "session_not_current", module, normalized.userId, normalized.tokenVersion, normalized.amr);
+      return null;
+    }
     return normalized;
   }
+  console.error("[tabdiag]", "proof_null", module);
   return readLegacyCookieSession(module);
 });
 
@@ -598,7 +605,8 @@ export async function isSessionCurrent(payload: JwtPayload): Promise<boolean> {
     // session open.
     if (user.forcePasswordReset) return false;
     return true;
-  } catch {
+  } catch (error) {
+    console.error("[tabdiag]", "session_current_exception", error instanceof Error ? error.message : "unknown");
     return false;
   }
 }

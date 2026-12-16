@@ -273,12 +273,17 @@ export const verifyTabProof = cache(async function verifyTabProof(
       !payload?.userId &&
       !(payload.kind === "platform" && typeof payload.adminId === "string")
     ) {
+      console.error("[tabdiag]", "no_user_id", expected);
       return null;
     }
     if (payload.tokenUse === "workspace-selection" && !options.allowSelection) {
+      console.error("[tabdiag]", "selection", expected);
       return null;
     }
-    if (mfaPolicy() === "enforce" && payload.amr !== "pwd+mfa") return null;
+    if (mfaPolicy() === "enforce" && payload.amr !== "pwd+mfa") {
+      console.error("[tabdiag]", "mfa_policy", expected, payload.amr);
+      return null;
+    }
 
     await touchSessionRecord(credential.sessionId);
     // lastUsedAt is informational only; authorisation above already checked
@@ -305,7 +310,8 @@ export const verifyTabProof = cache(async function verifyTabProof(
     cacheProof(cacheKey, verified);
     cacheNonceProof(nonceKey, verified);
     return verified;
-  } catch {
+  } catch (error) {
+    console.error("[tabdiag]", "verify_exception", error instanceof Error ? error.message : "unknown");
     return null;
   }
 });
