@@ -26,7 +26,16 @@ const ASSERTION_HEADER = "x-bloomcore-tab-assertion";
 const CLIENT_HEADER = "x-bloomcore-tab-client";
 const PATH_HEADER = "x-bloomcore-tab-path";
 const REQUEST_ID_HEADER = "x-bloomcore-tab-request-id";
-const VERSION = "3";
+const VERSION = "3-diag";
+const diagLog = [];
+function diag(entry) {
+  try {
+    diagLog.push({ t: Date.now(), ...entry });
+    if (diagLog.length > 80) diagLog.shift();
+  } catch {
+    // ignore
+  }
+}
 const DB_NAME = "bloomcore-tab-sessions";
 const DB_VERSION = 2;
 const STORE = "credentials";
@@ -252,6 +261,7 @@ async function signedProof(mapping, method, path) {
 
 async function refreshAssertion(mapping) {
   try {
+    diag({ ev: "refresh-start", now: serverNowSeconds(), exp: mapping.assertionExp || 0 });
     const proof = await signedProof(mapping, "POST", "/api/auth/tab/assertion");
     const response = await fetch("/api/auth/tab/assertion", {
       method: "POST",
@@ -262,6 +272,7 @@ async function refreshAssertion(mapping) {
       },
       cache: "no-store",
     });
+    diag({ ev: "refresh-response", status: response.status, ok: response.ok });
     if (!response.ok) return null;
     const data = await response.json();
     if (typeof data.assertion !== "string") return null;
@@ -272,8 +283,10 @@ async function refreshAssertion(mapping) {
     const lifetime = Number.isFinite(ttl) && ttl > 0 ? ttl : 90;
     mapping.assertionExp =
       serverNowSeconds() + Math.max(5, lifetime - 5);
+    diag({ ev: "refresh-ok", ttl, newExp: mapping.assertionExp });
     return data.assertion;
-  } catch {
+  } catch (error) {
+    diag({ ev: "refresh-error", msg: error instanceof Error ? error.message : "unknown" });
     return null;
   }
 }
@@ -306,8 +319,10 @@ async function ensureAssertion(mapping) {
     Number(mapping.assertionExp || 0) > now + ASSERTION_REFRESH_MARGIN_SECONDS &&
     assertionPolicyCurrent(mapping.assertion)
   ) {
+    diag({ ev: "assertion-use", now, exp: mapping.assertionExp || 0, offset: serverClockOffsetMs });
     return mapping.assertion;
   }
+  diag({ ev: "assertion-needs-refresh", now, exp: mapping.assertionExp || 0, has: Boolean(mapping.assertion), offset: serverClockOffsetMs });
   return refreshAssertion(mapping);
 }
 
@@ -688,6 +703,8 @@ self.addEventListener("message", (event) => {
         type: "status",
         authenticated: Boolean(mapping && mapping.privateKey),
         offlineScope: activeOfflineScope,
+        sw: VERSION,
+        diag: diagLog.slice(-24),
       });
     }
   }
@@ -710,6 +727,16 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const mapping = await mappingFor(clientId, resultingClientId);
+      diag({
+        ev: "fetch-start",
+        p: url.pathname,
+        m: event.request.method,
+        md: event.request.mode,
+        c: clientId.slice(0, 8),
+        r: resultingClientId.slice(0, 8),
+        mp: mapping ? 1 : 0,
+        cred: mapping ? mapping.credentialId.slice(0, 6) : "",
+      });
       const headers = new Headers(event.request.headers);
       headers.delete(PROOF_HEADER);
       headers.delete(ASSERTION_HEADER);
@@ -743,15 +770,26 @@ self.addEventListener("fetch", (event) => {
       // A stricter engine can reject that constructor; fall back to a
       // URL-based same-origin request rather than failing the navigation.
       let forwarded;
+      let cloneOk = true;
       try {
         forwarded = new Request(event.request, { headers });
       } catch {
+        cloneOk = false;
         forwarded = new Request(event.request.url, {
           method: "GET",
           headers,
           credentials: "same-origin",
           redirect: "follow",
           cache: "no-store",
+        });
+      }
+      if (event.request.mode === "navigate" || event.request.headers.get("x-maacash-offline-warm") === "1") {
+        diag({
+          ev: "nav-forward",
+          cloneOk,
+          hasAssertion: headers.has(ASSERTION_HEADER),
+          cloneHeaders: forwarded.headers.has(ASSERTION_HEADER),
+          proofLen: (headers.get(PROOF_HEADER) || "").length,
         });
       }
 
@@ -820,6 +858,14 @@ self.addEventListener("fetch", (event) => {
               }
             }
           }
+          diag({
+            ev: "nav-response",
+            status: response.status,
+            type: response.type,
+            redirected: response.redirected,
+            url: (() => { try { return new URL(response.url).pathname; } catch { return ""; } })(),
+            loc: (() => { try { const l = response.headers.get("location"); return l ? new URL(l, self.location.origin).pathname : ""; } catch { return ""; } })(),
+          });
           if (response.ok && !response.redirected && requestedScope) {
             await cachePage(requestedScope, url, response.clone());
             if (warm) await warmAssetsFromHtml(response.clone());
