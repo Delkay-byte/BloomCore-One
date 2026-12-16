@@ -37,7 +37,7 @@ describe("approved MoMo field names", () => {
   });
 
   it("shows only the approved fields on the agent daily form", () => {
-    const form = readSource("src/app/worker/daily/[id]/page.tsx");
+    const form = readSource("src/app/worker/(workspace)/daily/[id]/page.tsx");
     expect(form).toContain("START OF DAY");
     expect(form).toContain("END OF DAY");
     expect(form).toContain("Total Physical Cash");

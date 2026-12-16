@@ -24,6 +24,7 @@ import { isRedirectError } from "@/lib/errors";
 import type { PlatformSession } from "@/lib/platform-auth";
 import { BrandLockup } from "@/components/brand/Brand";
 import BloomCoreAttribution from "@/components/brand/BloomCoreAttribution";
+import BackLink from "@/components/nav/BackLink";
 import BottomNav from "@/components/nav/BottomNav";
 
 const navItems = [
@@ -166,7 +167,20 @@ export default function PlatformShell({
 
       {/* Main content */}
       <main className="md:ml-64 flex-1">
-        <div className="p-4 md:p-8 max-w-7xl mx-auto">{children}</div>
+        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+          <div className="mb-4">
+            <BackLink
+              href="/platform/dashboard"
+              hiddenPaths={[
+                "/platform/dashboard",
+                "/platform/tenants",
+                "/platform/enquiries",
+                "/platform/billing",
+              ]}
+            />
+          </div>
+          {children}
+        </div>
       </main>
 
       {/* Footer */}

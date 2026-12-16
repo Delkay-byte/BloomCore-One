@@ -19,6 +19,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import Notice from "@/components/ui/Notice";
 import { AppBrand } from "@/components/brand/AppBrand";
+import BackLink from "@/components/nav/BackLink";
 import BottomNav from "@/components/nav/BottomNav";
 import MobileNavSheet from "@/components/nav/MobileNavSheet";
 import { customerLogout } from "@/lib/actions/auth.actions";
@@ -187,7 +188,20 @@ export default function CustomerShell({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-5">{children}</main>
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-5">
+        <div className="mb-4">
+          <BackLink
+            href="/customer/dashboard"
+            hiddenPaths={[
+              "/customer/dashboard",
+              "/customer/payments",
+              "/customer/withdrawals",
+              "/customer/statement",
+            ]}
+          />
+        </div>
+        {children}
+      </main>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="px-4 py-4 text-center">

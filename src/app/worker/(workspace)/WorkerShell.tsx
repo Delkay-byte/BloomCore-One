@@ -16,6 +16,7 @@ import ConfirmSignOutButton from "@/components/ConfirmSignOutButton";
 import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
 import { AppBrand } from "@/components/brand/AppBrand";
 import BloomCoreAttribution from "@/components/brand/BloomCoreAttribution";
+import BackLink from "@/components/nav/BackLink";
 import BottomNav from "@/components/nav/BottomNav";
 import MobileNavSheet from "@/components/nav/MobileNavSheet";
 
@@ -196,7 +197,20 @@ export default function WorkerShell({
         </div>
       </header>
       <WorkspaceSwitcher current="momo" bothModules={bothModules} />
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5">{children}</main>
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5">
+        <div className="mb-4">
+          <BackLink
+            href="/worker/dashboard"
+            hiddenPaths={[
+              "/worker/dashboard",
+              "/worker/transactions",
+              "/worker/transfers",
+              "/worker/shifts",
+            ]}
+          />
+        </div>
+        {children}
+      </main>
       <footer className="border-t border-slate-200 bg-white">
         <div className="px-4 py-4 text-center">
           <p className="text-xs text-slate-400">

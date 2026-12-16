@@ -8,6 +8,7 @@ import type { LucideIcon } from "lucide-react";
 import ConfirmSignOutButton from "@/components/ConfirmSignOutButton";
 import { AppBrand } from "@/components/brand/AppBrand";
 import BloomCoreAttribution from "@/components/brand/BloomCoreAttribution";
+import BackLink from "@/components/nav/BackLink";
 import BottomNav, { type BottomNavEntry } from "@/components/nav/BottomNav";
 
 /**
@@ -178,7 +179,20 @@ export default function AppShell({
 
       {/* Main content */}
       <main id="app-main" className="md:ml-64 flex-1">
-        <div className="p-4 md:p-8 max-w-7xl mx-auto">{children}</div>
+        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+          <div className="mb-4">
+            <BackLink
+              href="/admin/dashboard"
+              hiddenPaths={[
+                "/admin/dashboard",
+                "/admin/ledger",
+                "/admin/reports",
+                "/susu/admin",
+              ]}
+            />
+          </div>
+          {children}
+        </div>
       </main>
 
       {/* Footer */}

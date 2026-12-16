@@ -20,7 +20,7 @@ describe("financial reporting language", () => {
     "src/app/admin/(workspace)/reports/page.tsx",
     "src/app/admin/(workspace)/reports/[id]/page.tsx",
     "src/app/admin/(workspace)/history/[id]/correct/CorrectionForm.tsx",
-    "src/app/worker/daily/[id]/page.tsx",
+    "src/app/worker/(workspace)/daily/[id]/page.tsx",
   ];
 
   it("does not label the accountability increase as profit", () => {
@@ -36,7 +36,7 @@ describe("financial reporting language", () => {
     expect(source("src/app/admin/(workspace)/reports/page.tsx")).toContain(
       "Net Accountability Increase"
     );
-    expect(source("src/app/worker/daily/[id]/page.tsx")).toContain(
+    expect(source("src/app/worker/(workspace)/daily/[id]/page.tsx")).toContain(
       "Net accountability increase"
     );
     expect(source("src/app/admin/(workspace)/reports/[id]/page.tsx")).toContain(

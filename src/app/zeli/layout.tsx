@@ -1,4 +1,5 @@
 import { getZeliAvailability } from "@/lib/zeli/availability";
+import RoleAwareShell from "@/components/nav/RoleAwareShell";
 import ZeliUnavailable from "@/components/zeli/ZeliUnavailable";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +13,12 @@ export default async function ZeliLayout({ children }: { children: React.ReactNo
   const availability = await getZeliAvailability();
   if (!availability.enabled) {
     return (
-      <div className="min-h-screen bg-[#F6F5EC] px-4">
-        <ZeliUnavailable reason={availability.reason} />
-      </div>
+      <RoleAwareShell>
+        <div className="min-h-screen bg-[#F6F5EC] px-4">
+          <ZeliUnavailable reason={availability.reason} />
+        </div>
+      </RoleAwareShell>
     );
   }
-  return <>{children}</>;
+  return <RoleAwareShell>{children}</RoleAwareShell>;
 }

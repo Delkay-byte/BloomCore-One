@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Eye, Loader2, Receipt, Search, X } from "lucide-react";
+import { Eye, Loader2, Receipt, Search, X } from "lucide-react";
+import BackLink from "@/components/nav/BackLink";
 import CediAmount from "@/components/CediAmount";
 import { formatPhone } from "@/lib/customer-phone";
 import {
@@ -100,12 +100,7 @@ export default function TransactionHistoryClient() {
 
   return (
     <div className="space-y-4">
-      <Link
-        href="/worker/dashboard"
-        className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800"
-      >
-        <ArrowLeft size={15} aria-hidden /> Back to dashboard
-      </Link>
+      <BackLink href="/worker/dashboard" label="Back" />
 
       <header className="rounded-2xl bg-brand-900 px-5 py-5 text-white shadow-sm sm:px-6">
         <p className="text-xs font-medium uppercase tracking-[0.14em] text-gold-300">
@@ -296,6 +291,13 @@ export default function TransactionHistoryClient() {
           aria-labelledby="transaction-detail-heading"
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="mb-3">
+              <BackLink
+                href="/worker/transactions"
+                label="Back to History"
+                onBack={() => setOpenId(null)}
+              />
+            </div>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700">

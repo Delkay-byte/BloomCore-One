@@ -19,7 +19,7 @@ import {
  * `test-results/redesign/` at 360, 390, 768 and 1440 CSS pixels.
  */
 
-const WIDTHS = [360, 390, 768, 1440] as const;
+const WIDTHS = [320, 360, 390, 430, 768, 1024, 1440] as const;
 const EVIDENCE_DIR = join("test-results", "redesign");
 mkdirSync(EVIDENCE_DIR, { recursive: true });
 
@@ -131,6 +131,29 @@ test.describe("mobile-first role shells", () => {
       desktopSelector: "#platform-navigation",
       desktopIsOffscreenDrawer: true,
     });
+  });
+});
+
+test.describe("persistent mobile navigation", () => {
+  test("worker History keeps the bottom navigation on every entry path", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWorker(page);
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    await expect(nav).toBeVisible();
+
+    await nav.getByRole("link", { name: "History" }).click();
+    await expect(page).toHaveURL(/\/worker\/transactions/);
+    await expect(nav).toBeVisible();
+
+    await page.reload();
+    await expect(nav).toBeVisible();
+
+    await page.goto("/worker/transactions");
+    await expect(nav).toBeVisible();
+
+    await nav.getByRole("link", { name: "Home" }).click();
+    await expect(page).toHaveURL(/\/worker\/dashboard/);
+    await expect(nav).toBeVisible();
   });
 });
 
