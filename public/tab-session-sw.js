@@ -41,7 +41,7 @@ const ASSERTION_POLICY = 2;
 // like a sudden logout on refresh or after a completed action. Calibrate to
 // the public health response Date header and sign/expire with server time.
 const CLOCK_HEALTH_URL = "/api/health";
-const CLOCK_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const CLOCK_SYNC_INTERVAL_MS = 60 * 1000;
 const CLOCK_SYNC_TIMEOUT_MS = 3000;
 let serverClockOffsetMs = 0;
 let clockSyncedAt = 0;
