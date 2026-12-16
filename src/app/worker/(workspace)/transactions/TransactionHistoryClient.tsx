@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Eye, Loader2, Receipt, Search, X } from "lucide-react";
+import { Eye, Loader2, Receipt, Search, X } from "lucide-react";
+import BackLink from "@/components/nav/BackLink";
 import CediAmount from "@/components/CediAmount";
 import { formatPhone } from "@/lib/customer-phone";
 import {
@@ -100,12 +100,7 @@ export default function TransactionHistoryClient() {
 
   return (
     <div className="space-y-4">
-      <Link
-        href="/worker/dashboard"
-        className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800"
-      >
-        <ArrowLeft size={15} aria-hidden /> Back to dashboard
-      </Link>
+      <BackLink href="/worker/dashboard" label="Back" />
 
       <header className="rounded-2xl bg-brand-900 px-5 py-5 text-white shadow-sm sm:px-6">
         <p className="text-xs font-medium uppercase tracking-[0.14em] text-gold-300">
@@ -126,7 +121,7 @@ export default function TransactionHistoryClient() {
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="history-query" className="form-label">
-              Search phone number or reference
+              Search recipient name, phone number or reference
             </label>
             <div className="mt-1 flex items-center rounded-xl border border-slate-300 bg-white px-3 focus-within:border-brand-600">
               <Search size={16} className="flex-none text-slate-400" aria-hidden />
@@ -134,7 +129,7 @@ export default function TransactionHistoryClient() {
                 id="history-query"
                 type="search"
                 autoComplete="off"
-                placeholder="0244 123 456 or QT-…"
+                placeholder="Ama Mensah, 0244 123 456 or QT-…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 className="w-full !border-0 !bg-transparent !px-2 !py-2.5 !shadow-none focus:!ring-0"
@@ -241,6 +236,15 @@ export default function TransactionHistoryClient() {
                       <p className="text-sm font-semibold text-slate-900">
                         {entry.typeLabel} · {entry.networkLabel}
                       </p>
+                      {entry.recipientName ? (
+                        <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                          {entry.recipientName}
+                        </p>
+                      ) : entry.type === "cash_in" ? (
+                        <p className="mt-0.5 text-xs italic text-slate-500">
+                          Recipient name not recorded (historical entry)
+                        </p>
+                      ) : null}
                       <p className="mt-0.5 text-sm text-slate-700">
                         {entry.customerPhone
                           ? formatPhone(entry.customerPhone)
@@ -287,6 +291,13 @@ export default function TransactionHistoryClient() {
           aria-labelledby="transaction-detail-heading"
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl">
+            <div className="mb-3">
+              <BackLink
+                href="/worker/transactions"
+                label="Back to History"
+                onBack={() => setOpenId(null)}
+              />
+            </div>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700">
@@ -332,7 +343,12 @@ export default function TransactionHistoryClient() {
                       : "Not recorded (historical entry)"}
                   </DetailRow>
                   {detail.customerPhoneRaw && detail.customerPhoneRaw !== detail.customerPhone && (
-                    <DetailRow label="Entered as">{detail.customerPhoneRaw}</DetailRow>
+                    <DetailRow label="Phone entered as">{detail.customerPhoneRaw}</DetailRow>
+                  )}
+                  {detail.type === "cash_in" && (
+                    <DetailRow label="Recipient name">
+                      {detail.recipientName || "Not recorded (historical entry)"}
+                    </DetailRow>
                   )}
                   <DetailRow label="Transaction reference">
                     <span className="break-all font-mono">{detail.reference}</span>

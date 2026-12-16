@@ -196,9 +196,15 @@ export function StatCard({
             : "text-slate-900";
   const body = (
     <div className="card !p-4 h-full">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">{label}</p>
-        {icon && <span className="text-brand-300 [&>svg]:h-4 [&>svg]:w-4" aria-hidden>{icon}</span>}
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-xs font-medium text-slate-500 uppercase tracking-wide">
+          {label}
+        </p>
+        {icon && (
+          <span className="flex-none text-brand-300 [&>svg]:h-4 [&>svg]:w-4" aria-hidden>
+            {icon}
+          </span>
+        )}
       </div>
       <p className={`text-2xl font-bold mt-1.5 tnum ${valueCls}`}>{value}</p>
       {hint && <p className="text-xs text-slate-400 mt-1">{hint}</p>}

@@ -1,5 +1,5 @@
-import Link from "next/link";
 import AdminWorkspaceShell from "@/components/AdminWorkspaceShell";
+import RoleAwareShell from "@/components/nav/RoleAwareShell";
 import { requireSupportIdentity } from "@/lib/support-access";
 import { evaluateZeliAccess, getZeliEntitlement } from "@/lib/zeli/entitlements";
 import { getZeliAvailability } from "@/lib/zeli/availability";
@@ -38,21 +38,7 @@ export default async function SusuSupportLayout({
     );
   }
 
-  const workspace = ctx.role === "collector" ? "/collector" : "/worker";
-  return (
-    <div className="min-h-screen bg-brand-50">
-      <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold text-brand-900">{ctx.tenantName}</p>
-            <p className="text-xs text-ink-muted">Support</p>
-          </div>
-          <Link href={workspace} className="btn btn-secondary btn-sm">
-            Back to workspace
-          </Link>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
-    </div>
-  );
+  // Collectors and workers keep their own persistent role shell and bottom
+  // navigation here; support must not be a place where navigation disappears.
+  return <RoleAwareShell>{children}</RoleAwareShell>;
 }

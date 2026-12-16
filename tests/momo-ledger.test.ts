@@ -119,6 +119,7 @@ function entry(
     externalReference: string | null;
     note: string;
     supportingEvidence: string;
+    recipientName: string;
     idempotencyKey: string;
   }> = {}
 ) {
@@ -132,6 +133,7 @@ function entry(
     reference: `REF-${unique}`,
     externalReference: null as string | null,
     note: "Synthetic test entry",
+    recipientName: "Ama Mensah",
     idempotencyKey: `idem-${unique}`,
     ...overrides,
   };

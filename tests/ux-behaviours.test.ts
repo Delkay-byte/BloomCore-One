@@ -66,7 +66,7 @@ describe("autofill and financial safeguards", () => {
     expect(customerForm).toMatch(
       /name="dailyContribution"\s+autoComplete="off"/
     );
-    const dailyAccount = source("src/app/worker/daily/[id]/page.tsx");
+    const dailyAccount = source("src/app/worker/(workspace)/daily/[id]/page.tsx");
     expect(dailyAccount).toContain('type="number" autoComplete="off"');
   });
 

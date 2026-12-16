@@ -3,16 +3,23 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { MoreHorizontal, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import ConfirmSignOutButton from "@/components/ConfirmSignOutButton";
 import { AppBrand } from "@/components/brand/AppBrand";
 import BloomCoreAttribution from "@/components/brand/BloomCoreAttribution";
+import BackLink from "@/components/nav/BackLink";
+import BottomNav, { type BottomNavEntry } from "@/components/nav/BottomNav";
 
 /**
  * Shared sidebar shell for the tenant-administration workspaces.
  * The platform console uses its own dark variant (PlatformShell) so the two
  * security boundaries remain visually distinct while drawing on the same
  * design tokens.
+ *
+ * Navigation: large screens keep the full sectioned sidebar. Phones get the
+ * fixed bottom bar with the administrator's primary destinations plus More,
+ * which opens the same full navigation drawer so nothing is removed.
  */
 
 export interface NavItem {
@@ -32,6 +39,7 @@ export default function AppShell({
   subtitle = "Business Management",
   homeHref = "/admin/dashboard",
   tenantName,
+  primaryLinks,
 }: {
   sections: NavSection[];
   children: React.ReactNode;
@@ -39,6 +47,8 @@ export default function AppShell({
   homeHref?: string;
   /** The signed-in business. Shown under the MaaCash identity. */
   tenantName?: string | null;
+  /** Phone bottom-bar destinations for this role; More opens the sidebar. */
+  primaryLinks?: NavItem[];
 }) {
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -49,8 +59,27 @@ export default function AppShell({
     return pathname === href || pathname.startsWith(href + "/");
   }
 
+  const bottomItems: BottomNavEntry[] = [
+    ...(primaryLinks ?? []).map((link) => ({
+      kind: "link" as const,
+      href: link.href,
+      label: link.label,
+      icon: link.icon,
+      exact: link.href === "/admin/dashboard",
+      match: link.href === "/susu/admin" ? ["/susu/admin"] : undefined,
+    })),
+    {
+      kind: "button",
+      label: "More",
+      icon: MoreHorizontal,
+      onClick: () => setSidebarOpen(true),
+      expanded: sidebarOpen,
+      controls: "admin-navigation",
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-100 flex flex-col app-has-bottom-nav">
       <a
         href="#app-main"
         className="sr-only focus:not-sr-only focus:absolute focus:z-[200] focus:bg-white focus:px-3 focus:py-2 focus:rounded-md focus:shadow focus:m-2"
@@ -59,11 +88,12 @@ export default function AppShell({
       </a>
 
       {/* Mobile header */}
-      <div className="md:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+      <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30">
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="text-slate-500 hover:text-slate-800 p-1 -m-1"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-control text-slate-600 hover:bg-slate-50 hover:text-slate-900"
           aria-expanded={sidebarOpen}
+          aria-controls="admin-navigation"
           aria-label={sidebarOpen ? "Close navigation" : "Open navigation"}
         >
           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
@@ -78,22 +108,32 @@ export default function AppShell({
 
       {/* Mobile overlay */}
       {sidebarOpen && (
-        <div
+        <button
+          type="button"
           className="fixed inset-0 bg-slate-950/50 z-40 md:hidden"
           onClick={() => setSidebarOpen(false)}
-          aria-hidden
+          aria-label="Close navigation"
         />
       )}
 
       {/* Sidebar */}
       <aside
+        id="admin-navigation"
         className={`focus-on-dark fixed left-0 top-0 h-full w-64 bg-brand-900 z-50 flex flex-col transform transition-transform md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="p-6 border-b border-brand-800 flex-none">
+        <div className="p-6 border-b border-brand-800 flex-none relative">
           <AppBrand tenantName={tenantName} tone="dark" markSize={38} href={homeHref} />
           <p className="text-brand-300 text-xs mt-3 uppercase tracking-wider">{subtitle}</p>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="absolute right-3 top-3 inline-flex h-11 w-11 items-center justify-center rounded-full text-brand-200 hover:bg-brand-800 hover:text-white md:hidden"
+            aria-label="Close navigation"
+          >
+            <X size={20} aria-hidden />
+          </button>
         </div>
         <nav className="sidebar-nav p-3 flex-1 overflow-y-auto" aria-label="Primary">
           {sections.map((section) => (
@@ -139,7 +179,20 @@ export default function AppShell({
 
       {/* Main content */}
       <main id="app-main" className="md:ml-64 flex-1">
-        <div className="p-4 md:p-8 max-w-7xl mx-auto">{children}</div>
+        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+          <div className="mb-4">
+            <BackLink
+              href="/admin/dashboard"
+              hiddenPaths={[
+                "/admin/dashboard",
+                "/admin/ledger",
+                "/admin/reports",
+                "/susu/admin",
+              ]}
+            />
+          </div>
+          {children}
+        </div>
       </main>
 
       {/* Footer */}
@@ -151,6 +204,8 @@ export default function AppShell({
           <BloomCoreAttribution className="mt-1" />
         </div>
       </footer>
+
+      <BottomNav items={bottomItems} />
     </div>
   );
 }

@@ -40,6 +40,7 @@ export interface AgentTransactionListItem {
   commissionAmount: number;
   customerPhone: string | null;
   customerPhoneRaw: string | null;
+  recipientName: string | null;
   reference: string;
   businessDate: string;
   occurredAt: string;
@@ -106,6 +107,7 @@ function listView(row: {
   commissionAmount: unknown;
   customerPhone: string | null;
   customerPhoneRaw: string | null;
+  recipientName: string | null;
   reference: string;
   businessDate: Date;
   occurredAt: Date;
@@ -124,6 +126,7 @@ function listView(row: {
     commissionAmount: money(row.commissionAmount),
     customerPhone: row.customerPhone ?? null,
     customerPhoneRaw: row.customerPhoneRaw ?? null,
+    recipientName: row.recipientName ?? null,
     reference: row.reference,
     businessDate: row.businessDate.toISOString().slice(0, 10),
     occurredAt: row.occurredAt.toISOString(),
@@ -173,6 +176,11 @@ export async function listMyTransactions(
     }
     or.push({ reference: { contains: query.toUpperCase() } });
     or.push({ reference: { contains: query.toLowerCase() } });
+    // Recipient name search (Cash In records). Both cases are added because
+    // SQLite `contains` is case-sensitive in some builds.
+    or.push({ recipientName: { contains: query } });
+    or.push({ recipientName: { contains: query.toUpperCase() } });
+    or.push({ recipientName: { contains: query.toLowerCase() } });
     where.OR = or;
   }
 

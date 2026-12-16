@@ -42,6 +42,8 @@ export default function LedgerEntryPage() {
   const [externalReference, setExternalReference] = useState("");
   const [note, setNote] = useState("");
   const [supportingEvidence, setSupportingEvidence] = useState("");
+  const [recipientName, setRecipientName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [reason, setReason] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(newKey());
 
@@ -63,6 +65,8 @@ export default function LedgerEntryPage() {
       setExternalReference(result.entry.externalReference ?? "");
       setNote(result.entry.note ?? "");
       setSupportingEvidence(result.entry.supportingEvidence ?? "");
+      setRecipientName(result.entry.recipientName ?? "");
+      setCustomerPhone(result.entry.customerPhoneRaw ?? result.entry.customerPhone ?? "");
     } catch {
       setError("The transaction could not be loaded.");
     } finally {
@@ -85,6 +89,8 @@ export default function LedgerEntryPage() {
       reference: reference.trim(),
       externalReference: externalReference.trim() || null,
       note: note.trim() || undefined,
+      customerPhone: customerPhone.trim() || null,
+      recipientName: entry.type === "cash_in" ? recipientName.trim() : null,
       supportingEvidence: supportingEvidence.trim() || undefined,
       reason,
       idempotencyKey,
@@ -136,6 +142,13 @@ export default function LedgerEntryPage() {
           <Detail label="Type" value={entry.typeLabel} />
           <Detail label="Network" value={entry.networkLabel} />
           <Detail label="Status" value={entry.status} />
+          {entry.type === "cash_in" && (
+            <Detail label="Recipient name" value={entry.recipientName ?? "Not recorded"} />
+          )}
+          <Detail
+            label="Customer phone"
+            value={entry.customerPhone ?? entry.customerPhoneRaw ?? "Not recorded"}
+          />
           <Detail label="Amount" value={<CediAmount amount={entry.amount} />} />
           <Detail label="Commission" value={<CediAmount amount={entry.commissionAmount} />} />
           <Detail label="Direction" value={entry.direction} />
@@ -190,6 +203,16 @@ export default function LedgerEntryPage() {
               Commission (GH₵)
               <input type="number" step="0.01" min="0" value={commissionAmount} onChange={(e) => setCommissionAmount(e.target.value)} className="mt-1 w-full" />
             </label>
+            <label className="block text-xs font-semibold text-slate-700">
+              Customer phone (optional)
+              <input type="tel" inputMode="tel" maxLength={30} value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="mt-1 w-full" />
+            </label>
+            {entry.type === "cash_in" && (
+              <label className="block text-xs font-semibold text-slate-700">
+                Recipient name
+                <input type="text" maxLength={120} value={recipientName} onChange={(e) => setRecipientName(e.target.value)} className="mt-1 w-full" />
+              </label>
+            )}
             <label className="block text-xs font-semibold text-slate-700">
               Network
               <select value={network} onChange={(e) => setNetwork(e.target.value)} className="mt-1 w-full">

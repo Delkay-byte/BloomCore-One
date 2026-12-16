@@ -100,6 +100,7 @@ function input(overrides: Record<string, unknown> = {}) {
     type: "cash_in",
     network: "mtn",
     customerPhone: "0244123456",
+    recipientName: "Ama Mensah",
     amount: 100,
     reference: `QT-CONT-${Date.now()}-${keyCounter}`,
     idempotencyKey: key(),
@@ -342,6 +343,7 @@ describe("Start Business Day", () => {
     const direct = await recordMomoTransaction(legacy.id, {
       type: "cash_in",
       network: "mtn",
+      recipientName: "Ama Mensah",
       amount: 10,
       occurredAt: new Date().toISOString(),
       reference: `LEGACY-DIRECT-${Date.now()}`,

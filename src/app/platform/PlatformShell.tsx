@@ -11,10 +11,12 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
+  MoreHorizontal,
   Settings,
   ShieldCheck,
   Sparkles,
   UserPlus,
+  X,
 } from "lucide-react";
 import { platformLogout } from "@/lib/actions/platform.actions";
 import { clearTabSession } from "@/lib/security/tab-session-client";
@@ -22,13 +24,15 @@ import { isRedirectError } from "@/lib/errors";
 import type { PlatformSession } from "@/lib/platform-auth";
 import { BrandLockup } from "@/components/brand/Brand";
 import BloomCoreAttribution from "@/components/brand/BloomCoreAttribution";
+import BackLink from "@/components/nav/BackLink";
+import BottomNav from "@/components/nav/BottomNav";
 
 const navItems = [
   { href: "/platform/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/platform/tenants", label: "Businesses", icon: Building2 },
   { href: "/platform/tenants/new", label: "Enroll Business", icon: UserPlus },
   { href: "/platform/enquiries", label: "Demo & Enquiries", icon: Inbox },
-{ href: "/platform/support", label: "Support Queue", icon: LifeBuoy },
+  { href: "/platform/support", label: "Support Queue", icon: LifeBuoy },
   { href: "/platform/billing", label: "Billing", icon: CreditCard },
   { href: "/platform/zeli", label: "Zeli", icon: Sparkles },
   { href: "/platform/risk-access", label: "Risk Access", icon: ShieldCheck },
@@ -52,6 +56,7 @@ export default function PlatformShell({
     if (href === "/platform/tenants") {
       return pathname === "/platform/tenants" || /^\/platform\/tenants\/[^/]+$/.test(pathname);
     }
+    if (href === "/platform/dashboard") return pathname === href;
     return pathname === href || pathname.startsWith(href + "/");
   }
 
@@ -69,13 +74,14 @@ export default function PlatformShell({
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-100 flex flex-col app-has-bottom-nav">
       {/* Mobile header */}
-      <div className="md:hidden bg-brand-900 border-b border-brand-800 px-4 py-3 flex items-center justify-between">
+      <div className="md:hidden sticky top-0 z-30 bg-brand-900 border-b border-brand-800 px-4 py-2.5 flex items-center justify-between gap-2">
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="text-brand-200 hover:text-white p-1 -m-1"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-control text-brand-200 hover:bg-brand-800 hover:text-white"
           aria-expanded={sidebarOpen}
+          aria-controls="platform-navigation"
           aria-label={sidebarOpen ? "Close navigation" : "Open navigation"}
         >
           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
@@ -83,32 +89,42 @@ export default function PlatformShell({
           </svg>
         </button>
         <span className="text-sm font-medium text-white">MaaCash · Platform Admin</span>
-        <span className="text-xs text-brand-300">{session.fullName}</span>
+        <span className="text-xs text-brand-300 truncate max-w-[6.5rem]">{session.fullName}</span>
       </div>
 
       {/* Mobile overlay */}
       {sidebarOpen && (
-        <div
+        <button
+          type="button"
           className="fixed inset-0 bg-slate-950/50 z-40 md:hidden"
           onClick={() => setSidebarOpen(false)}
-          aria-hidden
+          aria-label="Close navigation"
         />
       )}
 
       {/* Sidebar — deliberately darker and quieter than the tenant shell so the
           platform control plane reads as a distinct, privileged surface. */}
       <aside
+        id="platform-navigation"
         className={`focus-on-dark fixed left-0 top-0 h-full w-64 bg-brand-950 z-50 flex flex-col transform transition-transform md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="p-6 border-b border-brand-900 flex-none">
+        <div className="p-6 border-b border-brand-900 flex-none relative">
           <BrandLockup size={36} tone="dark" />
           <p className="text-brand-400 text-xs mt-3 uppercase tracking-wider">
             Platform Administration
           </p>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="absolute right-3 top-3 inline-flex h-11 w-11 items-center justify-center rounded-full text-brand-200 hover:bg-brand-900 hover:text-white md:hidden"
+            aria-label="Close navigation"
+          >
+            <X size={20} aria-hidden />
+          </button>
         </div>
-        <nav className="p-3 flex-1 overflow-y-auto" aria-label="Primary">
+        <nav className="sidebar-nav p-3 flex-1 overflow-y-auto" aria-label="Primary">
           {navItems.map((item) => {
             const active = isActive(item.href);
             return (
@@ -151,7 +167,20 @@ export default function PlatformShell({
 
       {/* Main content */}
       <main className="md:ml-64 flex-1">
-        <div className="p-4 md:p-8 max-w-7xl mx-auto">{children}</div>
+        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+          <div className="mb-4">
+            <BackLink
+              href="/platform/dashboard"
+              hiddenPaths={[
+                "/platform/dashboard",
+                "/platform/tenants",
+                "/platform/enquiries",
+                "/platform/billing",
+              ]}
+            />
+          </div>
+          {children}
+        </div>
       </main>
 
       {/* Footer */}
@@ -161,6 +190,23 @@ export default function PlatformShell({
           <BloomCoreAttribution className="mt-1 text-slate-400" />
         </div>
       </footer>
+
+      <BottomNav
+        items={[
+          { href: "/platform/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
+          { href: "/platform/tenants", label: "Businesses", icon: Building2 },
+          { href: "/platform/enquiries", label: "Enquiries", icon: Inbox },
+          { href: "/platform/billing", label: "Billing", icon: CreditCard },
+          {
+            kind: "button",
+            label: "More",
+            icon: MoreHorizontal,
+            onClick: () => setSidebarOpen(true),
+            expanded: sidebarOpen,
+            controls: "platform-navigation",
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -428,6 +428,12 @@ export const momoTransactionInputSchema = z
       .max(40, "The customer phone number is too long.")
       .optional()
       .nullable(),
+    recipientName: z
+      .string()
+      .trim()
+      .max(120, "The recipient name is too long.")
+      .optional()
+      .nullable(),
     supportingEvidence: z
       .string()
       .trim()

@@ -80,6 +80,8 @@ export default function MomoLedgerPanel({
   const [externalReference, setExternalReference] = useState("");
   const [note, setNote] = useState("");
   const [supportingEvidence, setSupportingEvidence] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [recipientName, setRecipientName] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(newKey());
 
   const [reverseFor, setReverseFor] = useState<string | null>(null);
@@ -129,6 +131,8 @@ export default function MomoLedgerPanel({
         reference: reference.trim(),
         externalReference: externalReference.trim() || null,
         note: note.trim() || undefined,
+        customerPhone: customerPhone.trim() || null,
+        recipientName: type === "cash_in" ? recipientName.trim() : null,
         supportingEvidence: supportingEvidence.trim() || undefined,
         idempotencyKey,
       });
@@ -148,6 +152,8 @@ export default function MomoLedgerPanel({
       setExternalReference("");
       setNote("");
       setSupportingEvidence("");
+      setCustomerPhone("");
+      setRecipientName("");
       setIdempotencyKey(newKey());
       await load();
     } catch {
@@ -383,6 +389,32 @@ export default function MomoLedgerPanel({
                 ))}
               </select>
             </label>
+            <label className="block text-xs font-semibold text-slate-700">
+              Customer phone (optional)
+              <input
+                type="tel"
+                inputMode="tel"
+                maxLength={30}
+                value={customerPhone}
+                onChange={(event) => setCustomerPhone(event.target.value)}
+                placeholder="0244 123 456"
+                className="mt-1 w-full"
+              />
+            </label>
+            {type === "cash_in" && (
+              <label className="block text-xs font-semibold text-slate-700">
+                Recipient name (required for Cash In)
+                <input
+                  type="text"
+                  maxLength={120}
+                  autoComplete="off"
+                  value={recipientName}
+                  onChange={(event) => setRecipientName(event.target.value)}
+                  placeholder="e.g. Ama Mensah"
+                  className="mt-1 w-full"
+                />
+              </label>
+            )}
             <label className="block text-xs font-semibold text-slate-700">
               Amount (GH₵)
               <input

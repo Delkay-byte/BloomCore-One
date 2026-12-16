@@ -124,6 +124,7 @@ function baseInput(overrides: Record<string, unknown> = {}) {
     type: "cash_in",
     network: "mtn",
     customerPhone: "0244123456",
+    recipientName: "Ama Mensah",
     amount: 100,
     reference: `QT-TEST-${Date.now()}-${keyCounter}`,
     idempotencyKey: key(),
