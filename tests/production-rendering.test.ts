@@ -11,18 +11,25 @@ function source(relative: string): string {
 }
 
 describe("production rendering regressions", () => {
-  it("does not wrap statically prerendered pages in a route loading shell", () => {
-    // A root or group loading.tsx around a static client page was rendered as
-    // a static skeleton with the real content hidden; production navigation
-    // never replaced it. Per-page skeleton states handle client data loads.
+  it("keeps route loading shells off static pages but present on dynamic workspaces", () => {
+    // A root or group loading.tsx around a STATIC client page used to render
+    // as a static skeleton with the real content hidden forever. Those paths
+    // stay forbidden. The five workspace/portal groups are all dynamic
+    // server-rendered routes (ƒ in `npm run build`), where Next streams the
+    // skeleton with the real content, so their skeletons are safe and required
+    // by the accessibility standard.
     expect(exists("src/app/loading.tsx")).toBe(false);
-    expect(exists("src/app/admin/(workspace)/loading.tsx")).toBe(false);
     expect(exists("src/app/susu/admin/loading.tsx")).toBe(false);
-    expect(exists("src/app/collector/(workspace)/loading.tsx")).toBe(false);
-    expect(exists("src/app/customer/(portal)/loading.tsx")).toBe(false);
-    expect(exists("src/app/worker/(workspace)/loading.tsx")).toBe(false);
-    expect(exists("src/app/platform/(console)/loading.tsx")).toBe(false);
     expect(exists("src/app/settings/loading.tsx")).toBe(false);
+    for (const shell of [
+      "src/app/admin/(workspace)/loading.tsx",
+      "src/app/collector/(workspace)/loading.tsx",
+      "src/app/customer/(portal)/loading.tsx",
+      "src/app/worker/(workspace)/loading.tsx",
+      "src/app/platform/(console)/loading.tsx",
+    ]) {
+      expect(exists(shell)).toBe(true);
+    }
   });
 
   it("keeps the dynamic customer detail loading skeleton", () => {

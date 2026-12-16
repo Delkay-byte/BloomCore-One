@@ -23,8 +23,10 @@ import {
   Phone,
   Plus,
   Smartphone,
+  UserRound,
 } from "lucide-react";
-import { normalizeGhanaPhone } from "@/lib/customer-phone";
+import { normalizeGhanaPhone, formatPhone } from "@/lib/customer-phone";
+import { normalizeRecipientName, requiresRecipientName } from "@/lib/recipient-name";
 import {
   getQuickTransactionDay,
   recordQuickTransaction,
@@ -98,6 +100,7 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
   const [type, setType] = useState<string>("cash_in");
   const [network, setNetwork] = useState<string>("mtn");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [recipientName, setRecipientName] = useState("");
   const [amount, setAmount] = useState("");
   const [commissionAmount, setCommissionAmount] = useState("");
   const [reference, setReference] = useState("");
@@ -156,6 +159,15 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
       setError(phone.error);
       return;
     }
+    let nameForCashIn: string | null = null;
+    if (requiresRecipientName(type)) {
+      const name = normalizeRecipientName(recipientName);
+      if (!name.ok) {
+        setError(name.error);
+        return;
+      }
+      nameForCashIn = name.name;
+    }
     const value = Number.parseFloat(amount);
     if (!Number.isFinite(value) || value <= 0) {
       setError("Enter the amount the customer paid or received.");
@@ -183,6 +195,7 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
         type,
         network,
         customerPhone: customerPhone.trim(),
+        recipientName: nameForCashIn ?? undefined,
         amount: value,
         commissionAmount: commission,
         reference: reference.trim(),
@@ -218,6 +231,7 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
       // Ready for the next customer: clear what belongs to this one, keep the
       // type and network because the next customer usually matches.
       setCustomerPhone("");
+      setRecipientName("");
       setAmount("");
       setCommissionAmount("");
       setExternalReference("");
@@ -239,6 +253,7 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
     if (day) setReference(newReference(day.businessDate));
     idempotencyKey.current = newKey();
     setCustomerPhone("");
+    setRecipientName("");
     setAmount("");
     setCommissionAmount("");
     setExternalReference("");
@@ -362,6 +377,50 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
             <legend className="sr-only">Transaction details</legend>
 
             <div>
+              <p className="form-label" id="quick-type-label">
+                What happened?
+              </p>
+              <div
+                role="radiogroup"
+                aria-labelledby="quick-type-label"
+                className="mt-1 grid grid-cols-3 gap-2"
+              >
+                {TYPES.map((entry) => {
+                  const Icon = entry.icon;
+                  const active = type === entry.value;
+                  return (
+                    <button
+                      key={entry.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        // The recipient name only belongs to Cash In. Clear the
+                        // hidden value as soon as the agent changes type.
+                        if (type === "cash_in" && entry.value !== "cash_in") setRecipientName("");
+                        setType(entry.value);
+                        setError("");
+                        setSaved(null);
+                        amountRef.current?.focus();
+                      }}
+                      className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 py-3 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
+                        active
+                          ? "border-brand-600 bg-brand-50 text-brand-900"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-brand-300"
+                      }`}
+                    >
+                      <Icon size={20} aria-hidden />
+                      <span className="text-sm font-semibold leading-tight">{entry.label}</span>
+                      <span className="hidden text-[11px] leading-tight text-slate-500 sm:block">
+                        {entry.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
               <label htmlFor="quick-customer-phone" className="form-label">
                 Customer phone number
               </label>
@@ -390,91 +449,36 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
               </p>
             </div>
 
-            <div>
-              <p className="form-label" id="quick-type-label">
-                What happened?
-              </p>
-              <div
-                role="radiogroup"
-                aria-labelledby="quick-type-label"
-                className="mt-1 grid grid-cols-3 gap-2"
-              >
-                {TYPES.map((entry) => {
-                  const Icon = entry.icon;
-                  const active = type === entry.value;
-                  return (
-                    <button
-                      key={entry.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setType(entry.value);
-                        setError("");
-                        amountRef.current?.focus();
-                      }}
-                      className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 py-3 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
-                        active
-                          ? "border-brand-600 bg-brand-50 text-brand-900"
-                          : "border-slate-200 bg-white text-slate-700 hover:border-brand-300"
-                      }`}
-                    >
-                      <Icon size={20} aria-hidden />
-                      <span className="text-sm font-semibold leading-tight">{entry.label}</span>
-                      <span className="hidden text-[11px] leading-tight text-slate-500 sm:block">
-                        {entry.hint}
-                      </span>
-                    </button>
-                  );
-                })}
+            {type === "cash_in" && (
+              <div>
+                <label htmlFor="quick-recipient-name" className="form-label">
+                  Recipient name <span className="font-normal text-slate-500">(required)</span>
+                </label>
+                <div className="mt-1 flex items-center rounded-xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand-600">
+                  <UserRound size={16} className="flex-none text-slate-400" aria-hidden />
+                  <input
+                    id="quick-recipient-name"
+                    type="text"
+                    autoComplete="off"
+                    maxLength={120}
+                    required
+                    placeholder="e.g. Ama Mensah"
+                    aria-describedby="quick-recipient-name-help"
+                    value={recipientName}
+                    onChange={(event) => {
+                      setRecipientName(event.target.value);
+                      setError("");
+                      setSaved(null);
+                    }}
+                    className="w-full !border-0 !bg-transparent !px-2 !py-3 !shadow-none focus:!ring-0"
+                  />
+                </div>
+                <p id="quick-recipient-name-help" className="mt-1 text-xs text-slate-500">
+                  The name of the person receiving this Cash In. Saved exactly as entered for
+                  the customer&apos;s record.
+                </p>
               </div>
-            </div>
-
-            <div>
-              <label htmlFor="quick-commission" className="form-label">
-                Commission (optional)
-              </label>
-              <div className="mt-1 flex items-center rounded-xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand-600">
-                <span className="text-sm font-semibold text-slate-500" aria-hidden>
-                  GH₵
-                </span>
-                <input
-                  id="quick-commission"
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0"
-                  autoComplete="off"
-                  placeholder="Leave blank if not known"
-                  value={commissionAmount}
-                  onChange={(event) => {
-                    setCommissionAmount(event.target.value);
-                    setError("");
-                  }}
-                  aria-describedby="quick-commission-help"
-                  className="amount-input !border-0 !bg-transparent !px-2 !py-2.5 !shadow-none focus:!ring-0"
-                />
-              </div>
-              <p id="quick-commission-help" className="mt-1 text-xs text-slate-500">
-                Only if you already know it. Any other commission is added at End-of-Day.
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="quick-note-main" className="form-label">
-                Note (optional)
-              </label>
-              <input
-                id="quick-note-main"
-                type="text"
-                maxLength={300}
-                autoComplete="off"
-                placeholder="Anything you want to remember"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                className="mt-1 w-full"
-              />
-            </div>
+            )}
 
             <div>
               <p className="form-label" id="quick-network-label">
@@ -547,6 +551,52 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
                     ? "The cash you handed to the customer."
                     : "The value of airtime the customer bought."}
               </p>
+            </div>
+
+            <div>
+              <label htmlFor="quick-commission" className="form-label">
+                Commission (optional)
+              </label>
+              <div className="mt-1 flex items-center rounded-xl border-2 border-slate-300 bg-white px-3 focus-within:border-brand-600">
+                <span className="text-sm font-semibold text-slate-500" aria-hidden>
+                  GH₵
+                </span>
+                <input
+                  id="quick-commission"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  autoComplete="off"
+                  placeholder="Leave blank if not known"
+                  value={commissionAmount}
+                  onChange={(event) => {
+                    setCommissionAmount(event.target.value);
+                    setError("");
+                  }}
+                  aria-describedby="quick-commission-help"
+                  className="amount-input !border-0 !bg-transparent !px-2 !py-2.5 !shadow-none focus:!ring-0"
+                />
+              </div>
+              <p id="quick-commission-help" className="mt-1 text-xs text-slate-500">
+                Only if you already know it. Any other commission is added at End-of-Day.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="quick-note-main" className="form-label">
+                Note (optional)
+              </label>
+              <input
+                id="quick-note-main"
+                type="text"
+                maxLength={300}
+                autoComplete="off"
+                placeholder="Anything you want to remember"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                className="mt-1 w-full"
+              />
             </div>
 
             <details
@@ -673,8 +723,13 @@ export default function QuickTransactionPanel({ refreshKey = 0 }: { refreshKey?:
                       <p className="truncate text-sm font-medium text-slate-800">
                         {entry.typeLabel} · {entry.networkLabel}
                       </p>
+                      {entry.recipientName && (
+                        <p className="truncate text-xs font-medium text-slate-700">
+                          {entry.recipientName}
+                        </p>
+                      )}
                       <p className="truncate text-[11px] text-slate-500">
-                        {entry.customerPhone ? entry.customerPhone : "Phone not recorded"}
+                        {entry.customerPhone ? formatPhone(entry.customerPhone) : "Phone not recorded"}
                       </p>
                       <p className="truncate font-mono text-[11px] text-slate-500">
                         {entry.reference}

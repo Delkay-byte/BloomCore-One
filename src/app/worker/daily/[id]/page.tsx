@@ -37,6 +37,7 @@ import { sumExpenseLines } from "@/lib/expense-lines";
 import QuickTransactionSummary from "@/components/momo/QuickTransactionSummary";
 import DayFiguresPanel from "@/components/momo/DayFiguresPanel";
 import type { LedgerSummary } from "@/lib/momo-ledger";
+import { splitDailyTransactionTotals } from "@/lib/eod-totals";
 import { SuccessTick } from "@/components/ui/SuccessTick";
 import Notice from "@/components/ui/Notice";
 import ReauthDialog from "@/components/ReauthDialog";
@@ -399,6 +400,12 @@ export default function DailyAccountFormPage() {
     ? roundMoney((ledgerSummary?.airtimeSold ?? 0) + manualAirtimeSale)
     : manualAirtimeSale;
   const effectiveExpenses = isLedger ? (ledgerSummary?.expenses ?? expensesTotal) : expensesTotal;
+  // Clear three-way split for the End-of-Day screen: what Quick Transaction
+  // recorded digitally, the additional remainder handled but not entered
+  // individually, and the combined daily total (each counted once).
+  const recordedCashIn = isLedger ? roundMoney(ledgerSummary?.cashIn ?? 0) : 0;
+  const recordedCashOut = isLedger ? roundMoney(ledgerSummary?.cashOut ?? 0) : 0;
+  const recordedAirtime = isLedger ? roundMoney(ledgerSummary?.airtimeSold ?? 0) : 0;
 
   const result = calculateReconciliation({
     openingCash,
@@ -685,6 +692,14 @@ export default function DailyAccountFormPage() {
     );
     const totalCashIn = Number(account.totalCashIn ?? 0);
     const totalCashOut = Number(account.totalCashOut ?? 0);
+    const savedBreakdown = splitDailyTransactionTotals({
+      totalCashIn,
+      totalCashOut,
+      totalAirtimeSold: Number(account.totalAirtimeSold ?? 0),
+      manualCashIn: account.manualCashIn,
+      manualCashOut: account.manualCashOut,
+      manualAirtimeSale: account.manualAirtimeSale,
+    });
     return (
       <div className="space-y-4">
         <button
@@ -749,20 +764,107 @@ export default function DailyAccountFormPage() {
           <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-7">
             <SummaryTile label="Total Physical Cash at close" amount={Number(account.closingCash)} icon={<Banknote />} />
             <SummaryTile label="Total E-cash at close" amount={Number(account.closingMomoFloat)} icon={<Smartphone />} />
-            <SummaryTile label="Total Cash In (recorded + manual)" amount={totalCashIn} icon={<Receipt />} />
-            <SummaryTile label="Total Cash Out (recorded + manual)" amount={totalCashOut} icon={<Receipt />} />
-            <SummaryTile label="Debts collected" amount={Number(account.debtsCollected)} icon={<Wallet />} />
-            <SummaryTile
-              label="Airtime Sold (recorded + manual, operational record)"
-              amount={Number(account.totalAirtimeSold)}
-              icon={<Smartphone />}
-            />
-            <SummaryTile label="Transaction commission" amount={transactionCommission} icon={<Receipt />} />
-            <SummaryTile label="Additional daily commission" amount={additionalDailyCommission} icon={<Receipt />} />
             <SummaryTile label="Total Commission" amount={Number(account.commission)} icon={<Receipt />} />
-            <SummaryTile label="Expenses" amount={Number(account.totalExpenses)} icon={<Receipt />} />
-            <SummaryTile label="Net accountability increase" amount={netIncrease} icon={<Receipt />} />
             <SummaryTile label="Actual closing accountability" amount={actualClosing} icon={<Landmark />} />
+          </div>
+          <div className="mx-5 mb-5 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 sm:mx-7 sm:mb-7">
+            <h2 className="text-sm font-bold text-slate-900">Daily transaction totals</h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Recorded individually in the app, plus any additional transactions handled but not
+              entered digitally, equals the combined daily total. Each amount is counted once.
+            </p>
+            <dl className="mt-3 space-y-2.5">
+              {[
+                {
+                  label: "Cash In",
+                  recorded: savedBreakdown.recordedCashIn,
+                  additional: savedBreakdown.additionalCashIn,
+                  combined: savedBreakdown.combinedCashIn,
+                },
+                {
+                  label: "Cash Out",
+                  recorded: savedBreakdown.recordedCashOut,
+                  additional: savedBreakdown.additionalCashOut,
+                  combined: savedBreakdown.combinedCashOut,
+                },
+                {
+                  label: "Airtime Sale",
+                  recorded: savedBreakdown.recordedAirtime,
+                  additional: savedBreakdown.additionalAirtime,
+                  combined: savedBreakdown.combinedAirtime,
+                },
+              ].map((row) => (
+                <div key={row.label} className="rounded-lg border border-emerald-200/70 bg-white p-3">
+                  <dt className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                    {row.label}
+                  </dt>
+                  <dd className="mt-2 grid grid-cols-3 gap-2 text-center">
+                    <div>
+                      <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                        Recorded in app
+                      </span>
+                      <span className="tnum mt-0.5 block text-sm font-bold text-slate-900">
+                        <CediAmount amount={row.recorded} />
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                        Additional manual
+                      </span>
+                      <span className="tnum mt-0.5 block text-sm font-bold text-slate-900">
+                        <CediAmount amount={row.additional} />
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-medium uppercase tracking-wide text-emerald-800">
+                        Combined total
+                      </span>
+                      <span className="tnum mt-0.5 block text-sm font-bold text-emerald-900">
+                        <CediAmount amount={row.combined} />
+                      </span>
+                    </div>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-white/80 p-3 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Transaction commission</dt>
+                <dd className="tnum font-bold text-slate-900">
+                  <CediAmount amount={transactionCommission} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Additional commission</dt>
+                <dd className="tnum font-bold text-slate-900">
+                  <CediAmount amount={additionalDailyCommission} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Combined commission</dt>
+                <dd className="tnum font-bold text-emerald-900">
+                  <CediAmount amount={Number(account.commission)} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Debts collected</dt>
+                <dd className="tnum font-bold text-slate-900">
+                  <CediAmount amount={Number(account.debtsCollected)} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Expenses</dt>
+                <dd className="tnum font-bold text-red-700">
+                  <CediAmount amount={Number(account.totalExpenses)} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-medium text-slate-500">Net accountability increase</dt>
+                <dd className="tnum font-bold text-slate-900">
+                  <CediAmount amount={netIncrease} showSign />
+                </dd>
+              </div>
+            </dl>
           </div>
           <p className="mx-5 -mt-1 mb-4 text-xs text-slate-500 sm:mx-7 sm:mb-5">
             Total Cash In and Total Cash Out add recorded Quick Transactions and any remaining
@@ -1291,42 +1393,71 @@ export default function DailyAccountFormPage() {
                 tone="emerald"
               />
               <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
-                <p className="text-sm font-bold text-slate-900">
-                  {isLedger ? "Remaining totals not recorded individually" : "Today's customer transaction totals"}
-                </p>
+                <p className="text-sm font-bold text-slate-900">Daily transaction totals</p>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  {isLedger
-                    ? `Already recorded from Quick Transactions: Cash In ${effectiveCashIn.toFixed(2)} total including your remaining entry below, transaction commission ${transactionCommission.toFixed(2)}. Enter only what was not recorded one by one.`
-                    : "Enter the day's Cash In, Cash Out and Airtime Sale totals. You can skip Quick Transactions entirely."}
+                  <strong>Recorded in app</strong> comes from Quick Transactions saved today and
+                  updates automatically. <strong>Additional handled</strong> is only for
+                  transactions you handled but did not enter individually — enter one lump sum
+                  per type, never guess missing transactions from amounts or phone numbers.
+                  Both are added once to give the <strong>combined daily total</strong>.
                 </p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <MoneyField
+                <div className="mt-3 space-y-2.5">
+                  <EodTotalRow
                     id="manual-cash-in"
-                    label={isLedger ? "Remaining Cash In" : "Cash In"}
-                    value={manualCashIn}
-                    onChange={setManualCashIn}
-                    hint="The customer cash-in value, or the part not recorded individually."
+                    label="Cash In"
+                    recorded={recordedCashIn}
+                    additional={manualCashIn}
+                    combined={effectiveCashIn}
+                    onAdditionalChange={setManualCashIn}
                     tone="emerald"
-                    nested
                   />
-                  <MoneyField
+                  <EodTotalRow
                     id="manual-cash-out"
-                    label={isLedger ? "Remaining Cash Out" : "Cash Out"}
-                    value={manualCashOut}
-                    onChange={setManualCashOut}
-                    hint="The customer cash-out value, or the part not recorded individually."
-                    tone="emerald"
-                    nested
+                    label="Cash Out"
+                    recorded={recordedCashOut}
+                    additional={manualCashOut}
+                    combined={effectiveCashOut}
+                    onAdditionalChange={setManualCashOut}
+                    tone="sky"
                   />
-                  <MoneyField
+                  <EodTotalRow
                     id="manual-airtime-sale"
-                    label={isLedger ? "Remaining Airtime Sale" : "Airtime Sale"}
-                    value={manualAirtimeSale}
-                    onChange={setManualAirtimeSale}
+                    label="Airtime Sale"
+                    recorded={recordedAirtime}
+                    additional={manualAirtimeSale}
+                    combined={effectiveAirtime}
+                    onAdditionalChange={setManualAirtimeSale}
+                    tone="amber"
                     hint="Airtime is a transfer between cash and E-cash, not profit."
-                    tone="emerald"
-                    nested
                   />
+                </div>
+                <div className="mt-3 rounded-lg border border-emerald-200/70 bg-white p-3">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Recorded transaction commission
+                      </p>
+                      <p className="tnum mt-0.5 text-sm font-bold text-slate-900">
+                        <CediAmount amount={transactionCommission} />
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Additional commission
+                      </p>
+                      <p className="tnum mt-0.5 text-sm font-bold text-slate-900">
+                        <CediAmount amount={commission} />
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                        Combined commission
+                      </p>
+                      <p className="tnum mt-0.5 text-sm font-bold text-emerald-900">
+                        <CediAmount amount={effectiveCommission} />
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
               {!isLedger && (
@@ -1509,16 +1640,25 @@ export default function DailyAccountFormPage() {
                 <CediAmount amount={result.openingTotal} className="font-semibold" />
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-600">Cash In (transactions)</span>
-                <CediAmount amount={effectiveCashIn} className="font-semibold" />
+                <span className="text-slate-600">Cash In · recorded + additional = combined</span>
+                <span className="tnum text-right font-semibold text-slate-900">
+                  <CediAmount amount={recordedCashIn} /> + <CediAmount amount={manualCashIn} /> ={" "}
+                  <CediAmount amount={effectiveCashIn} />
+                </span>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-600">Cash Out (transactions)</span>
-                <CediAmount amount={effectiveCashOut} className="font-semibold" />
+                <span className="text-slate-600">Cash Out · recorded + additional = combined</span>
+                <span className="tnum text-right font-semibold text-slate-900">
+                  <CediAmount amount={recordedCashOut} /> + <CediAmount amount={manualCashOut} /> ={" "}
+                  <CediAmount amount={effectiveCashOut} />
+                </span>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-600">Airtime Sale (operational only)</span>
-                <CediAmount amount={effectiveAirtime} className="font-semibold" />
+                <span className="text-slate-600">Airtime Sale · recorded + additional = combined</span>
+                <span className="tnum text-right font-semibold text-slate-900">
+                  <CediAmount amount={recordedAirtime} /> + <CediAmount amount={manualAirtimeSale} /> ={" "}
+                  <CediAmount amount={effectiveAirtime} />
+                </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-slate-600">Transaction commission</span>
@@ -1888,6 +2028,82 @@ export default function DailyAccountFormPage() {
           <SuccessTick size={56} label="Account submitted successfully" />
         </div>
       </Modal>
+    </div>
+  );
+}
+
+function EodTotalRow({
+  id,
+  label,
+  recorded,
+  additional,
+  combined,
+  onAdditionalChange,
+  tone,
+  hint,
+}: {
+  id: string;
+  label: string;
+  recorded: number;
+  additional: number;
+  combined: number;
+  onAdditionalChange: (value: number) => void;
+  tone: "emerald" | "sky" | "amber";
+  hint?: string;
+}) {
+  const toneClass =
+    tone === "emerald"
+      ? "border-emerald-200 bg-white"
+      : tone === "sky"
+        ? "border-sky-200 bg-white"
+        : "border-amber-200 bg-white";
+  return (
+    <div className={`rounded-xl border p-3 ${toneClass}`}>
+      <p className="text-sm font-bold text-slate-900">{label}</p>
+      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.2fr_1fr] sm:items-end">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Recorded in app
+          </p>
+          <p className="tnum mt-1 text-base font-bold text-slate-900">
+            <CediAmount amount={recorded} />
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">From Quick Transactions</p>
+        </div>
+        <label htmlFor={id} className="block">
+          <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+            Additional handled (not entered individually)
+          </span>
+          <span className="mt-1 flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-2.5 focus-within:border-brand-600">
+            <span className="text-sm font-semibold text-slate-500" aria-hidden>
+              GH₵
+            </span>
+            <input
+              id={id}
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              autoComplete="off"
+              placeholder="0.00"
+              aria-label={`${label} additional handled not entered individually`}
+              value={additional || ""}
+              onChange={(event) => onAdditionalChange(Number.parseFloat(event.target.value) || 0)}
+              className="amount-input w-full !border-0 !bg-transparent !px-2 !py-2 !text-base !font-semibold !shadow-none focus:!ring-0"
+            />
+          </span>
+        </label>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+            Combined daily total
+          </p>
+          <p className="tnum mt-1 text-base font-bold text-emerald-900">
+            <CediAmount amount={combined} />
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">Recorded + additional</p>
+        </div>
+      </div>
+      {hint && <p className="mt-1.5 text-[11px] text-slate-500">{hint}</p>}
     </div>
   );
 }

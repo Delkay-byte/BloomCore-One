@@ -245,6 +245,7 @@ export default function AdminLedgerPage() {
                   <th>Employee</th>
                   <th>Type</th>
                   <th>Network</th>
+                  <th>Recipient / phone</th>
                   <th>Amount</th>
                   <th>Commission</th>
                   <th>Reference</th>
@@ -269,6 +270,20 @@ export default function AdminLedgerPage() {
                     <td className="text-xs">{entry.workerName}</td>
                     <td className="text-xs font-medium">{entry.typeLabel}</td>
                     <td className="text-xs">{entry.networkLabel}</td>
+                    <td className="text-xs">
+                      {entry.type === "cash_in" && (
+                        <span className="block font-medium text-slate-800">
+                          {entry.recipientName || "Not recorded"}
+                        </span>
+                      )}
+                      {entry.customerPhone ? (
+                        <span className="block text-slate-500">{entry.customerPhone}</span>
+                      ) : entry.type === "cash_in" ? (
+                        <span className="block text-slate-400">Phone not recorded</span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
                     <td className="tnum text-xs"><CediAmount amount={entry.amount} /></td>
                     <td className="tnum text-xs"><CediAmount amount={entry.commissionAmount} /></td>
                     <td className="text-xs">

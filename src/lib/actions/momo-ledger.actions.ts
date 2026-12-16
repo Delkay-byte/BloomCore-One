@@ -21,6 +21,7 @@ import {
 } from "@/lib/momo-ledger";
 import { resolveOpeningCarryForward } from "@/lib/momo-ledger-service";
 import { normalizeGhanaPhone } from "@/lib/customer-phone";
+import { normalizeRecipientName, requiresRecipientName } from "@/lib/recipient-name";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Prisma } from "@prisma/client";
@@ -115,6 +116,7 @@ export interface LedgerEntryView {
   note: string | null;
   customerPhone: string | null;
   customerPhoneRaw: string | null;
+  recipientName: string | null;
   recordedById: string;
   recordedByName: string | null;
   createdAt: string;
@@ -161,6 +163,7 @@ function entryView(row: {
   note: string | null;
   customerPhone?: string | null;
   customerPhoneRaw?: string | null;
+  recipientName?: string | null;
   recordedById: string;
   createdAt: Date;
   location?: { name: string; code: string } | null;
@@ -206,6 +209,7 @@ function entryView(row: {
     note: row.note,
     customerPhone: row.customerPhone ?? null,
     customerPhoneRaw: row.customerPhoneRaw ?? null,
+    recipientName: row.recipientName ?? null,
     recordedById: row.recordedById,
     recordedByName: row.worker?.fullName ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -231,6 +235,7 @@ export async function recordMomoTransaction(
     externalReference?: string | null;
     note?: string;
     customerPhone?: string | null;
+    recipientName?: string | null;
     supportingEvidence?: string;
     idempotencyKey: string;
   }
@@ -248,6 +253,15 @@ export async function recordMomoTransaction(
     if (!phone.ok) return { success: false, error: phone.error };
     customerPhone = phone.phone;
     customerPhoneRaw = phone.raw;
+  }
+
+  // Recipient name is required for Cash In only. Cash Out and Airtime never
+  // carry one, even if a caller sends it.
+  let recipientName: string | null = null;
+  if (requiresRecipientName(input.type)) {
+    const name = normalizeRecipientName(input.recipientName);
+    if (!name.ok) return { success: false, error: name.error };
+    recipientName = name.name;
   }
 
   const parsed = momoTransactionInputSchema.safeParse({
@@ -378,6 +392,7 @@ export async function recordMomoTransaction(
           externalReference: values.externalReference ?? null,
           customerPhone,
           customerPhoneRaw,
+          recipientName,
           recordingSource: "manual_operator",
           verificationStatus: "operator_recorded",
           status: "recorded",
@@ -411,6 +426,7 @@ export async function recordMomoTransaction(
           recordingSource: "manual_operator",
           verificationStatus: "operator_recorded",
           customerPhoneCaptured: Boolean(customerPhone),
+          recipientNameCaptured: Boolean(recipientName),
           supportingEvidence: values.supportingEvidence?.trim() || null,
         },
       });
@@ -551,6 +567,7 @@ export async function reverseMomoTransaction(input: {
           commissionAmount: original.commissionAmount,
           customerPhone: original.customerPhone,
           customerPhoneRaw: original.customerPhoneRaw,
+          recipientName: original.recipientName,
           businessDate: original.businessDate,
           occurredAt: new Date(),
           reference: `REV-${original.reference}`.slice(0, 64),
@@ -611,6 +628,7 @@ export async function correctMomoTransaction(input: {
   externalReference?: string | null;
   note?: string;
   customerPhone?: string | null;
+  recipientName?: string | null;
   supportingEvidence?: string;
   reason: string;
   idempotencyKey: string;
@@ -693,6 +711,20 @@ export async function correctMomoTransaction(input: {
     correctedPhone = phone.phone;
     correctedPhoneRaw = phone.raw;
   }
+  // A correction is a new successor row. The original row keeps its name
+  // permanently. When no new name is supplied the original name is carried
+  // forward unchanged; a historical Cash In with no name stays null rather
+  // than being given an invented one.
+  let correctedRecipientName: string | null = null;
+  if (requiresRecipientName(original.type)) {
+    if (input.recipientName != null && String(input.recipientName).trim() !== "") {
+      const name = normalizeRecipientName(input.recipientName);
+      if (!name.ok) return { success: false, error: name.error };
+      correctedRecipientName = name.name;
+    } else {
+      correctedRecipientName = original.recipientName ?? null;
+    }
+  }
 
   const occurredAt = new Date(values.occurredAt);
   if (!isWithinBusinessDate(occurredAt, original.dailyAccount.businessDate)) {
@@ -750,6 +782,7 @@ export async function correctMomoTransaction(input: {
           commissionAmount: values.commissionAmount,
           customerPhone: correctedPhone,
           customerPhoneRaw: correctedPhoneRaw,
+          recipientName: correctedRecipientName,
           businessDate: original.businessDate,
           occurredAt,
           reference: values.reference,
@@ -1281,6 +1314,8 @@ export async function exportLedgerCsv(filters: AdminLedgerFilters = {}) {
     "Amount (GHS)",
     "Commission (GHS)",
     "Reference",
+    "Customer phone",
+    "Recipient name",
     "Provider reference",
     "Source",
     "Status",
@@ -1309,6 +1344,8 @@ export async function exportLedgerCsv(filters: AdminLedgerFilters = {}) {
         entry.amount.toFixed(2),
         entry.commissionAmount.toFixed(2),
         entry.reference,
+        entry.customerPhone ?? "",
+        entry.recipientName ?? "",
         entry.externalReference ?? "",
         entry.recordingSource,
         entry.status,

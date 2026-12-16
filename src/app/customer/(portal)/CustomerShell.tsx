@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Banknote,
@@ -8,6 +9,7 @@ import {
   Landmark,
   Loader2,
   MessageSquareWarning,
+  MoreHorizontal,
   LogOut,
   Settings,
   ShieldCheck,
@@ -17,6 +19,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import Notice from "@/components/ui/Notice";
 import { AppBrand } from "@/components/brand/AppBrand";
+import BottomNav from "@/components/nav/BottomNav";
+import MobileNavSheet from "@/components/nav/MobileNavSheet";
 import { customerLogout } from "@/lib/actions/auth.actions";
 import { isRedirectError } from "@/lib/errors";
 import { clearTabSession } from "@/lib/security/tab-session-client";
@@ -38,6 +42,10 @@ const NAV_ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
  * Identity and business name are server-resolved props. Sign-out uses the
  * product's confirmation card rather than a browser-native `confirm()`; it
  * still revokes this tab's server session and clears only this tab's key.
+ *
+ * Navigation: phones use the fixed bottom bar (four primary destinations plus
+ * More); large screens show the full top navigation. The account menu stays
+ * available at every size.
  */
 export default function CustomerShell({
   children,
@@ -48,7 +56,9 @@ export default function CustomerShell({
   fullName: string;
   tenantName: string | null;
 }) {
+  const pathname = usePathname();
   const [showMenu, setShowMenu] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
@@ -89,13 +99,30 @@ export default function CustomerShell({
     }
   }
 
+  const isItemActive = (href: string) =>
+    href === "/customer/dashboard"
+      ? pathname === href
+      : pathname === href || pathname.startsWith(href + "/");
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col app-has-bottom-nav">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-2.5">
           <AppBrand tenantName={tenantName} markSize={30} href="/customer/dashboard" />
+          <nav aria-label="Primary" className="app-top-nav">
+            {NAV_ITEMS.map((item, index) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isItemActive(item.href) ? "page" : undefined}
+                className={`app-top-nav__link ${index >= 4 ? "app-top-nav__link--wide" : ""}`}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
           <div className="flex items-center gap-2">
-            <span className="hidden text-sm text-slate-500 sm:inline">
+            <span className="hidden text-sm text-slate-500 lg:inline">
               <span className="font-medium text-slate-700">{fullName}</span>
             </span>
             <div className="relative">
@@ -103,7 +130,7 @@ export default function CustomerShell({
                 ref={triggerRef}
                 type="button"
                 onClick={() => setShowMenu((value) => !value)}
-                className="rounded-control p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-control text-slate-600 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
                 aria-label="Open menu"
                 aria-haspopup="menu"
                 aria-expanded={showMenu}
@@ -133,7 +160,7 @@ export default function CustomerShell({
                         href={item.href}
                         role="menuitem"
                         onClick={() => setShowMenu(false)}
-                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50"
+                        className="flex min-h-[2.75rem] items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50"
                       >
                         <item.icon size={16} aria-hidden />
                         {item.label}
@@ -147,7 +174,7 @@ export default function CustomerShell({
                         setShowMenu(false);
                         setConfirming(true);
                       }}
-                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50"
+                      className="flex min-h-[2.75rem] w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50"
                     >
                       <LogOut size={16} aria-hidden />
                       Sign Out
@@ -170,6 +197,47 @@ export default function CustomerShell({
           <BloomCoreAttribution className="mt-1 text-slate-400" />
         </div>
       </footer>
+
+      <BottomNav
+        items={[
+          { href: "/customer/dashboard", label: "Savings", icon: Wallet, exact: true },
+          { href: "/customer/payments", label: "Payments", icon: Banknote },
+          { href: "/customer/withdrawals", label: "Withdrawals", icon: Landmark },
+          { href: "/customer/statement", label: "Statement", icon: ClipboardList },
+          {
+            kind: "button",
+            label: "More",
+            icon: MoreHorizontal,
+            onClick: () => setSheetOpen(true),
+            expanded: sheetOpen,
+            controls: "customer-nav-sheet",
+          },
+        ]}
+      />
+
+      <MobileNavSheet
+        id="customer-nav-sheet"
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="My account"
+        items={NAV_ITEMS.map((item) => ({
+          ...item,
+          active: isItemActive(item.href),
+        }))}
+        footer={
+          <button
+            type="button"
+            onClick={() => {
+              setSheetOpen(false);
+              setConfirming(true);
+            }}
+            className="flex min-h-[3rem] w-full items-center gap-3 rounded-control px-1 text-left text-[0.9375rem] font-medium text-red-600 hover:bg-red-50"
+          >
+            <LogOut size={18} aria-hidden className="text-red-500" />
+            Sign Out
+          </button>
+        }
+      />
 
       {confirming && (
         <div

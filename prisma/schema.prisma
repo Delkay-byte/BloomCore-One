@@ -239,6 +239,10 @@ model MomoTransaction {
   customerPhone         String?
   /// Original text the agent submitted, retained for audit.
   customerPhoneRaw      String?
+  /// Name of the Cash In recipient exactly as the agent entered it. Required
+  /// for new Cash In transactions only; null for Cash Out, Airtime and
+  /// historical rows where it was never captured. Never overwritten or invented.
+  recipientName         String?
   businessDate          DateTime
   occurredAt            DateTime
   /// Operator business reference; unique per tenant.

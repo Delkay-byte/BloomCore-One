@@ -203,6 +203,11 @@ export default function QuickTransactionSummary({
                       </span>
                     )}
                   </p>
+                  {entry.recipientName && (
+                    <p className="truncate text-xs font-medium text-slate-700">
+                      {entry.recipientName}
+                    </p>
+                  )}
                   <p className="truncate text-[11px] text-slate-600">
                     {entry.customerPhone ? entry.customerPhone : "Phone not recorded (historical entry)"}
                   </p>

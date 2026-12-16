@@ -19,6 +19,7 @@ import { requireTenantWorker } from "@/lib/tenant";
 import { revalidatePath } from "next/cache";
 import { ghanaBusinessDate, parseBusinessDate } from "@/lib/momo-daily-reporting";
 import { normalizeGhanaPhone } from "@/lib/customer-phone";
+import { normalizeRecipientName, requiresRecipientName } from "@/lib/recipient-name";
 import { ledgerSummaryForAccount } from "@/lib/momo-ledger-service";
 import { summariseLedger, type LedgerSummary } from "@/lib/momo-ledger";
 import {
@@ -40,6 +41,7 @@ export interface QuickTransactionEntryView {
   commissionAmount: number;
   customerPhone: string | null;
   customerPhoneRaw: string | null;
+  recipientName: string | null;
   reference: string;
   occurredAt: string;
   status: string;
@@ -193,6 +195,7 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
         commissionAmount: entry.commissionAmount,
         customerPhone: entry.customerPhone,
         customerPhoneRaw: entry.customerPhoneRaw,
+        recipientName: entry.recipientName,
         reference: entry.reference,
         occurredAt: entry.occurredAt,
         status: entry.status,
@@ -203,6 +206,8 @@ export async function getQuickTransactionDay(): Promise<QuickTransactionDay | nu
 export interface QuickTransactionInput {
   type: string;
   customerPhone: string;
+  /** Required for Cash In only. Ignored for Cash Out and Airtime. */
+  recipientName?: string;
   network?: string;
   amount: number;
   commissionAmount?: number;
@@ -251,6 +256,17 @@ export async function recordQuickTransaction(
   const phone = normalizeGhanaPhone(input.customerPhone);
   if (!phone.ok) {
     return { success: false, error: phone.error };
+  }
+
+  // Recipient name is required for Cash In only. Cash Out and Airtime never
+  // carry a recipient name.
+  let recipientName: string | null = null;
+  if (requiresRecipientName(input.type)) {
+    const name = normalizeRecipientName(input.recipientName);
+    if (!name.ok) {
+      return { success: false, error: name.error };
+    }
+    recipientName = name.name;
   }
 
   const commissionAmount =
@@ -334,6 +350,7 @@ export async function recordQuickTransaction(
     externalReference: input.externalReference ?? null,
     note: input.note,
     customerPhone: input.customerPhone,
+    recipientName,
     idempotencyKey: input.idempotencyKey,
   });
 
@@ -364,6 +381,7 @@ export async function recordQuickTransaction(
         commissionAmount: payload.entry.commissionAmount ?? commissionAmount,
         customerPhone: payload.entry.customerPhone ?? phone.phone,
         customerPhoneRaw: payload.entry.customerPhoneRaw ?? phone.raw,
+        recipientName: payload.entry.recipientName ?? recipientName,
         reference: payload.entry.reference,
         occurredAt: payload.entry.occurredAt,
         status: payload.entry.status,

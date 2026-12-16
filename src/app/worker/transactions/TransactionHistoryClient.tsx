@@ -126,7 +126,7 @@ export default function TransactionHistoryClient() {
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="history-query" className="form-label">
-              Search phone number or reference
+              Search recipient name, phone number or reference
             </label>
             <div className="mt-1 flex items-center rounded-xl border border-slate-300 bg-white px-3 focus-within:border-brand-600">
               <Search size={16} className="flex-none text-slate-400" aria-hidden />
@@ -134,7 +134,7 @@ export default function TransactionHistoryClient() {
                 id="history-query"
                 type="search"
                 autoComplete="off"
-                placeholder="0244 123 456 or QT-…"
+                placeholder="Ama Mensah, 0244 123 456 or QT-…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 className="w-full !border-0 !bg-transparent !px-2 !py-2.5 !shadow-none focus:!ring-0"
@@ -241,6 +241,15 @@ export default function TransactionHistoryClient() {
                       <p className="text-sm font-semibold text-slate-900">
                         {entry.typeLabel} · {entry.networkLabel}
                       </p>
+                      {entry.recipientName ? (
+                        <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                          {entry.recipientName}
+                        </p>
+                      ) : entry.type === "cash_in" ? (
+                        <p className="mt-0.5 text-xs italic text-slate-500">
+                          Recipient name not recorded (historical entry)
+                        </p>
+                      ) : null}
                       <p className="mt-0.5 text-sm text-slate-700">
                         {entry.customerPhone
                           ? formatPhone(entry.customerPhone)
@@ -332,7 +341,12 @@ export default function TransactionHistoryClient() {
                       : "Not recorded (historical entry)"}
                   </DetailRow>
                   {detail.customerPhoneRaw && detail.customerPhoneRaw !== detail.customerPhone && (
-                    <DetailRow label="Entered as">{detail.customerPhoneRaw}</DetailRow>
+                    <DetailRow label="Phone entered as">{detail.customerPhoneRaw}</DetailRow>
+                  )}
+                  {detail.type === "cash_in" && (
+                    <DetailRow label="Recipient name">
+                      {detail.recipientName || "Not recorded (historical entry)"}
+                    </DetailRow>
                   )}
                   <DetailRow label="Transaction reference">
                     <span className="break-all font-mono">{detail.reference}</span>

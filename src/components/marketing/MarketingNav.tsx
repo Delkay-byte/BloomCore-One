@@ -82,7 +82,7 @@ export default function MarketingNav() {
             setOpen((value) => !value);
             setOpenedAt(pathname);
           }}
-          className="rounded-md p-2 text-ink hover:bg-ivory-deep md:hidden"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-ink hover:bg-ivory-deep md:hidden"
           aria-expanded={open}
           aria-controls="marketing-mobile-nav"
           aria-label={open ? "Close menu" : "Open menu"}
@@ -99,7 +99,7 @@ export default function MarketingNav() {
                 <li key={route.path}>
                   <Link
                     href={route.path}
-                    className="block rounded-control px-3 py-2.5 text-sm font-medium text-ink hover:bg-white hover:text-brand-700"
+                    className="flex min-h-[2.75rem] items-center rounded-control px-3 py-2.5 text-sm font-medium text-ink hover:bg-white hover:text-brand-700"
                   >
                     {route.label}
                   </Link>
@@ -109,13 +109,13 @@ export default function MarketingNav() {
             <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
               <Link
                 href="/contact"
-                className="rounded-control bg-brand-700 px-4 py-2.5 text-center text-sm font-semibold text-white"
+                className="flex min-h-[2.75rem] items-center justify-center rounded-control bg-brand-700 px-4 py-2.5 text-center text-sm font-semibold text-white"
               >
                 Request a Demonstration
               </Link>
               <Link
                 href={BUSINESS_LOGIN_PATH}
-                className="rounded-control border border-line-strong bg-white px-4 py-2.5 text-center text-sm font-semibold text-brand-700"
+                className="flex min-h-[2.75rem] items-center justify-center rounded-control border border-line-strong bg-white px-4 py-2.5 text-center text-sm font-semibold text-brand-700"
               >
                 Sign In
               </Link>
